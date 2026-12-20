@@ -465,4 +465,351 @@ describe('EditorStoreService Phase 2A Integration', () => {
     store.deleteReference(refId);
     expect(store.floatingReferenceId()).toBeNull();
   });
+
+  it('handles openProjectViaDialog and openRecentProject flows', async () => {
+    const fileIo = injector.get(FileIoService);
+    const recents = injector.get(RecentProjectsService);
+
+    // openProjectViaDialog cancelled
+    vi.spyOn(fileIo, 'openProjectFile').mockResolvedValueOnce(null);
+    expect(await store.openProjectViaDialog()).toBe(false);
+
+    // openProjectViaDialog throws
+    vi.spyOn(fileIo, 'openProjectFile').mockRejectedValueOnce(new Error('boom'));
+    expect(await store.openProjectViaDialog()).toBe(false);
+
+    // openProjectViaDialog succeeds
+    store.newProject('Opened_Proj', 16, 16);
+    const proj = store.project();
+    store.closeProjectToWelcome();
+    vi.spyOn(fileIo, 'openProjectFile').mockResolvedValueOnce({
+      project: proj,
+      filePath: '/tmp/opened.spritarium.json',
+    });
+    expect(await store.openProjectViaDialog()).toBe(true);
+    expect(store.project().name).toBe('Opened_Proj');
+    expect(store.currentFilePath()).toBe('/tmp/opened.spritarium.json');
+
+    // openRecentProject: missing local snapshot
+    const missingRes = await store.openRecentProject({
+      key: 'local:missing',
+      projectId: 'missing',
+      name: 'Missing',
+      width: 8,
+      height: 8,
+      frameCount: 1,
+      lastOpenedAt: Date.now(),
+      hasLocalSnapshot: false,
+    });
+    expect(missingRes.ok).toBe(false);
+    expect(missingRes.error).toContain('Missing');
+
+    // openRecentProject: invalid snapshot JSON
+    vi.spyOn(recents, 'loadSnapshot').mockResolvedValueOnce('not-json');
+    const badRes = await store.openRecentProject({
+      key: 'local:bad',
+      projectId: 'bad',
+      name: 'Bad',
+      width: 8,
+      height: 8,
+      frameCount: 1,
+      lastOpenedAt: Date.now(),
+      hasLocalSnapshot: true,
+    });
+    expect(badRes.ok).toBe(false);
+
+    // openRecentProject: valid snapshot
+    vi.spyOn(recents, 'loadSnapshot').mockResolvedValueOnce(fileIo.serializeProject(proj));
+    const okRes = await store.openRecentProject({
+      key: 'local:ok',
+      projectId: proj.id,
+      name: proj.name,
+      width: 16,
+      height: 16,
+      frameCount: 1,
+      lastOpenedAt: Date.now(),
+      hasLocalSnapshot: true,
+    });
+    expect(okRes.ok).toBe(true);
+    expect(store.project().name).toBe('Opened_Proj');
+  });
+
+  it('covers onion skin toggle, color palette helpers, and layer lifecycle (duplicate/delete/move/mergeLayerDown)', () => {
+    store.newProject('Layer_Ops', 8, 8);
+    expect(store.onionSkin().enabled).toBe(false);
+    store.toggleOnionSkin();
+    expect(store.onionSkin().enabled).toBe(true);
+    store.toggleOnionSkin();
+    expect(store.onionSkin().enabled).toBe(false);
+
+    // Colors & palette
+    store.primaryColor.set('#112233');
+    store.secondaryColor.set('#aabbcc');
+    store.swapColors();
+    expect(store.primaryColor()).toBe('#aabbcc');
+    expect(store.secondaryColor()).toBe('#112233');
+
+    store.setPaletteColors(['#ff0000', '#00ff00']);
+    expect(store.project().palette).toEqual(['#ff0000', '#00ff00']);
+    store.addColorToPalette('#FF0000'); // duplicate ignored
+    expect(store.project().palette).toHaveLength(2);
+    store.addColorToPalette('#0000ff');
+    expect(store.project().palette).toEqual(['#ff0000', '#00ff00', '#0000ff']);
+    store.removeColorFromPalette('#00ff00');
+    expect(store.project().palette).toEqual(['#ff0000', '#0000ff']);
+
+    // Cannot delete the last remaining layer
+    const l0 = store.project().layers[0].id;
+    store.deleteLayer(l0);
+    expect(store.project().layers).toHaveLength(1);
+
+    // Paint pixel on layer 0, duplicate it, move, mergeLayerDown
+    const red = hexToRgba('#ff0000');
+    const green = hexToRgba('#00ff00');
+    setPixel(store.project().frames[0].cels[l0], 8, 8, 0, 0, red);
+    store.duplicateLayer(l0);
+    expect(store.project().layers).toHaveLength(2);
+    const lCopy = store.activeLayerId();
+    expect(getPixel(store.project().frames[0].cels[lCopy], 8, 8, 0, 0)).toEqual(red);
+
+    // Also attach a component instance on lCopy so mergeLayerDown bakes it
+    const comp = store.createBlankComponent('Badge', 2, 2);
+    setPixel(comp.pixels, 2, 2, 0, 0, green);
+    store.exitComponentEditMode();
+    store.selectLayer(lCopy);
+    store.instantiateComponent(comp.id, false);
+    const instId = store.selectedInstanceId()!;
+    store.updateInstance(instId, { x: 2, y: 2 }, false);
+    store.updateInstance(instId, { x: 3, y: 3 }, true);
+    expect(store.countComponentInstances(comp.id)).toBe(1);
+
+    // moveLayer down and back up
+    store.moveLayer(lCopy, 'up'); // already at top -> no-op
+    store.moveLayer(lCopy, 'down');
+    expect(store.project().layers[0].id).toBe(lCopy);
+    store.moveLayer(lCopy, 'down'); // already at bottom -> no-op
+    store.moveLayer(lCopy, 'up');
+    expect(store.project().layers[1].id).toBe(lCopy);
+
+    // mergeLayerDown guards for bottom layer and non-pixel layer
+    store.mergeLayerDown(l0);
+    expect(store.project().layers).toHaveLength(2);
+    const grp = store.addGroupLayer('G');
+    store.mergeLayerDown(grp.id);
+    expect(store.project().layers).toHaveLength(3);
+    store.deleteLayer(grp.id);
+
+    // Actual mergeLayerDown of lCopy into l0
+    store.mergeLayerDown(lCopy);
+    expect(store.project().layers).toHaveLength(1);
+    expect(store.activeLayerId()).toBe(l0);
+    expect(getPixel(store.project().frames[0].cels[l0], 8, 8, 3, 3)).toEqual(green);
+    expect(store.project().frames[0].instances).toHaveLength(0);
+  });
+
+  it('covers frame navigation, deletion, move, duration, tags, and RAF playback modes', () => {
+    store.newProject('Play_Test', 8, 8);
+    // Cannot delete last frame
+    store.deleteFrame(0);
+    expect(store.project().frames).toHaveLength(1);
+
+    store.addFrame(false);
+    store.addFrame(false);
+    expect(store.project().frames).toHaveLength(3);
+
+    store.applyDurationToAllFrames(100);
+    expect(store.project().frames.map((f) => f.durationMs)).toEqual([100, 100, 100]);
+
+    const id0 = store.project().frames[0].id;
+    store.moveFrame(0, 'right');
+    expect(store.project().frames[1].id).toBe(id0);
+    store.moveFrame(1, 'left');
+    expect(store.project().frames[0].id).toBe(id0);
+
+    store.selectFrame(99);
+    expect(store.activeFrameIndex()).toBe(2);
+    store.selectFrame(-5);
+    expect(store.activeFrameIndex()).toBe(0);
+
+    store.stepFrame(1);
+    expect(store.activeFrameIndex()).toBe(1);
+    store.stepFrame(-2);
+    expect(store.activeFrameIndex()).toBe(2);
+
+    // Tags
+    store.addTag('Idle', 0, 1, '#22c55e');
+    const tagId = store.project().tags[0].id;
+    store.toggleActiveTag(tagId);
+    expect(store.activeTagId()).toBe(tagId);
+    expect(store.activeFrameIndex()).toBe(0);
+    store.toggleActiveTag(tagId);
+    expect(store.activeTagId()).toBeNull();
+
+    // Playback with mocked requestAnimationFrame & performance.now
+    let now = 0;
+    const callbacks: FrameRequestCallback[] = [];
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      callbacks.push(cb);
+      return callbacks.length;
+    });
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    const stepRaf = (ms: number) => {
+      now += ms;
+      const cb = callbacks.shift()!;
+      cb(now);
+    };
+
+    // Forward mode
+    store.playbackMode.set('forward');
+    store.selectFrame(0);
+    store.togglePlayback();
+    expect(store.isPlaying()).toBe(true);
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(1);
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(2);
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(0);
+
+    // Reverse mode
+    store.playbackMode.set('reverse');
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(2);
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(1);
+
+    // Ping-pong mode
+    store.playbackMode.set('pingpong');
+    store.selectFrame(1);
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(2);
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(1);
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(0);
+    stepRaf(120);
+    expect(store.activeFrameIndex()).toBe(1);
+
+    // Active tag bounds clamp out-of-range current frame (0..1)
+    store.toggleActiveTag(tagId);
+    store.selectFrame(2);
+    stepRaf(0);
+    expect(store.activeFrameIndex()).toBeGreaterThanOrEqual(0);
+    expect(store.activeFrameIndex()).toBeLessThanOrEqual(1);
+
+    store.togglePlayback();
+    expect(store.isPlaying()).toBe(false);
+
+    store.deleteTag(tagId);
+    expect(store.project().tags).toHaveLength(0);
+    expect(store.activeTagId()).toBeNull();
+
+    store.deleteFrame(1);
+    expect(store.project().frames).toHaveLength(2);
+  });
+
+  it('covers liftSelection, flipSelection, component CRUD, rasterizeInstance, and reference snapshot', () => {
+    store.newProject('Comp_Ops', 8, 8);
+    const layerId = store.activeLayerId();
+    const red = hexToRgba('#ff0000');
+    const blue = hexToRgba('#0000ff');
+
+    // Empty layer cannot create component
+    expect(store.createComponentFromSelectionOrLayer('Empty')).toBeNull();
+
+    setPixel(store.project().frames[0].cels[layerId], 8, 8, 0, 0, red);
+    setPixel(store.project().frames[0].cels[layerId], 8, 8, 1, 0, blue);
+
+    // Flip whole layer horizontally and vertically
+    store.flipSelection('h');
+    expect(getPixel(store.project().frames[0].cels[layerId], 8, 8, 7, 0)).toEqual(red);
+    expect(getPixel(store.project().frames[0].cels[layerId], 8, 8, 6, 0)).toEqual(blue);
+    store.flipSelection('v');
+    expect(getPixel(store.project().frames[0].cels[layerId], 8, 8, 7, 7)).toEqual(red);
+    // Flip back to top-left
+    store.flipSelection('h');
+    store.flipSelection('v');
+
+    // Lift rectangular selection & flip floating selection
+    store.selectionRect.set({ x: 0, y: 0, w: 2, h: 1 });
+    expect(store.liftSelection()).toBe(true);
+    expect(store.floatingSelection()).not.toBeNull();
+    store.flipSelection('h');
+    expect(getPixel(store.floatingSelection()!.pixels, 2, 1, 0, 0)).toEqual(blue);
+    store.flipSelection('v');
+
+    // Create component from floating selection
+    const comp = store.createComponentFromSelectionOrLayer('Pair')!;
+    expect(comp.name).toBe('Pair');
+    expect(comp.width).toBe(2);
+    expect(comp.height).toBe(1);
+
+    // Also create component from full layer bounds (no selection)
+    store.commitFloatingSelection(true);
+    const compFromLayer = store.createComponentFromSelectionOrLayer('FullLayer')!;
+    expect(compFromLayer.width).toBe(2);
+
+    // Rename, enter edit mode, selectComponentFrame, exit
+    store.renameComponent(comp.id, 'Pair_Renamed');
+    expect(store.project().components.find((c) => c.id === comp.id)?.name).toBe('Pair_Renamed');
+    store.enterComponentEditMode(comp.id);
+    store.addComponentFrame(comp.id, true);
+    store.selectComponentFrame(0);
+    expect(store.editingComponentFrameIndex()).toBe(0);
+    store.selectComponentFrame(1);
+    expect(store.editingComponentFrameIndex()).toBe(1);
+
+    // Instantiate on all frames (exits edit mode automatically)
+    store.addFrame(false);
+    store.instantiateComponent(comp.id, true);
+    expect(store.editingComponentId()).toBeNull();
+    expect(store.countComponentInstances(comp.id)).toBe(2);
+
+    // Rasterize instance on frame 1
+    store.selectFrame(1);
+    const instId = store.activeFrame().instances[0].id;
+    store.rasterizeInstance(instId);
+    expect(store.activeFrame().instances).toHaveLength(0);
+    expect(store.countComponentInstances(comp.id)).toBe(1);
+
+    // Delete instance & delete component while editing
+    store.selectFrame(0);
+    store.deleteInstance(store.activeFrame().instances[0].id);
+    expect(store.countComponentInstances(comp.id)).toBe(0);
+    store.enterComponentEditMode(comp.id);
+    store.deleteComponent(comp.id);
+    expect(store.editingComponentId()).toBeNull();
+    expect(store.project().components.some((c) => c.id === comp.id)).toBe(false);
+
+    // Reference snapshot + updateReference
+    const origImageData = globalThis.ImageData;
+    class FakeImageData {
+      constructor(
+        public data: Uint8ClampedArray,
+        public width: number,
+        public height: number
+      ) {}
+    }
+    globalThis.ImageData = FakeImageData as unknown as typeof ImageData;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      putImageData: vi.fn(),
+      drawImage: vi.fn(),
+      imageSmoothingEnabled: false,
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,SNAP');
+
+    try {
+      store.snapshotCurrentFrameAsReference();
+      expect(store.project().references).toHaveLength(1);
+      const refId = store.project().references[0].id;
+      store.updateReference(refId, { opacity: 0.75, flipX: true });
+      expect(store.project().references[0].opacity).toBe(0.75);
+      expect(store.project().references[0].flipX).toBe(true);
+    } finally {
+      globalThis.ImageData = origImageData;
+      vi.restoreAllMocks();
+    }
+  });
 });

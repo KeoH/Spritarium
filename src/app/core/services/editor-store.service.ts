@@ -30,6 +30,12 @@ import {
   TiledMode,
   ToolType,
 } from '../models/project.models';
+import { ResizeAnchor } from '../agent/agent-protocol';
+import {
+  computeAnchorOffset,
+  resizeBufferCanvas,
+  scaleBufferNearest,
+} from '../agent/pixel-drawing-engine';
 import {
   blitPixelsWithMode,
   clearPixelsWithMask,
@@ -245,6 +251,7 @@ export class EditorStoreService {
   private savedUndoLength: number | null = 0;
   private currentHistoryLabel = 'Estado inicial';
   private currentHistoryTimestamp = Date.now();
+  private batchUndoDepth = 0;
   private readonly historyVersion = signal<number>(0);
   readonly canUndo = signal<boolean>(false);
   readonly canRedo = signal<boolean>(false);
@@ -411,7 +418,21 @@ export class EditorStoreService {
 
   // ==================== HISTORY ====================
 
+  beginUndoBatch(label = 'Lote'): void {
+    if (this.batchUndoDepth === 0) {
+      this.pushUndoSnapshot(label);
+    }
+    this.batchUndoDepth++;
+  }
+
+  endUndoBatch(): void {
+    if (this.batchUndoDepth > 0) {
+      this.batchUndoDepth--;
+    }
+  }
+
   pushUndoSnapshot(label = 'Edición'): void {
+    if (this.batchUndoDepth > 0) return;
     if (this.savedUndoLength !== null && this.undoStack.length < this.savedUndoLength) {
       // Branching history discards the previously saved future state
       this.savedUndoLength = null;
@@ -641,6 +662,37 @@ export class EditorStoreService {
     }
   }
 
+  async saveProjectToPath(filePath: string): Promise<boolean> {
+    if (!this.hasActiveProject()) return false;
+    this.commitFloatingSelection(true);
+    try {
+      await this.fileIo.saveProjectToPath(this.project(), filePath);
+      this.currentFilePath.set(filePath);
+      this.savedUndoLength = this.undoStack.length;
+      this.hasUnsavedChanges.set(false);
+      this.autosave.cancelScheduled();
+      await this.autosave.clearRecovery();
+      this.pendingRecovery.set(null);
+      await this.recentProjects.recordProject(this.project(), filePath);
+      this.statusMessage.set(`Proyecto "${this.project().name}" guardado`);
+      return true;
+    } catch {
+      this.statusMessage.set('Error al guardar el proyecto');
+      return false;
+    }
+  }
+
+  async openProjectFromPathAndLoad(filePath: string): Promise<boolean> {
+    try {
+      const proj = await this.fileIo.openProjectFromPath(filePath);
+      this.loadProject(proj, filePath);
+      return true;
+    } catch {
+      this.statusMessage.set('No se pudo abrir el archivo de proyecto');
+      return false;
+    }
+  }
+
   async openProjectViaDialog(): Promise<boolean> {
     try {
       const opened = await this.fileIo.openProjectFile();
@@ -813,6 +865,123 @@ export class EditorStoreService {
       proj.height,
       { onlyLayerId, frameIndex: clampedIdx }
     );
+  }
+
+  resizeProject(
+    width: number,
+    height: number,
+    options?: { mode?: 'canvas' | 'scale'; anchor?: ResizeAnchor }
+  ): void {
+    const newW = Math.max(1, Math.min(1024, Math.round(width)));
+    const newH = Math.max(1, Math.min(1024, Math.round(height)));
+    const proj = this.project();
+    const oldW = proj.width;
+    const oldH = proj.height;
+    if (newW === oldW && newH === oldH) return;
+
+    const mode = options?.mode ?? 'canvas';
+    const anchor: ResizeAnchor = options?.anchor ?? 'center';
+
+    this.commitFloatingSelection(true);
+    this.clearSelection();
+    this.pushUndoSnapshot(mode === 'scale' ? 'Escalar proyecto' : 'Redimensionar lienzo');
+
+    const live = this.project();
+    const { ox, oy } = computeAnchorOffset(oldW, oldH, newW, newH, anchor);
+    const sx = newW / oldW;
+    const sy = newH / oldH;
+
+    for (const frame of live.frames) {
+      for (const [lid, buf] of Object.entries(frame.cels)) {
+        frame.cels[lid] =
+          mode === 'scale'
+            ? scaleBufferNearest(buf, oldW, oldH, newW, newH)
+            : resizeBufferCanvas(buf, oldW, oldH, newW, newH, anchor);
+      }
+      if (mode === 'scale') {
+        frame.instances = frame.instances.map((i) => ({
+          ...i,
+          x: Math.round(i.x * sx),
+          y: Math.round(i.y * sy),
+        }));
+        frame.hitboxes = frame.hitboxes?.map((b) => ({
+          ...b,
+          x: Math.round(b.x * sx),
+          y: Math.round(b.y * sy),
+          w: Math.max(1, Math.round(b.w * sx)),
+          h: Math.max(1, Math.round(b.h * sy)),
+        }));
+        frame.hurtboxes = frame.hurtboxes?.map((b) => ({
+          ...b,
+          x: Math.round(b.x * sx),
+          y: Math.round(b.y * sy),
+          w: Math.max(1, Math.round(b.w * sx)),
+          h: Math.max(1, Math.round(b.h * sy)),
+        }));
+        frame.sockets = frame.sockets?.map((s) => ({
+          ...s,
+          x: Math.round(s.x * sx),
+          y: Math.round(s.y * sy),
+        }));
+      } else {
+        frame.instances = frame.instances.map((i) => ({
+          ...i,
+          x: i.x + ox,
+          y: i.y + oy,
+        }));
+        frame.hitboxes = frame.hitboxes?.map((b) => ({
+          ...b,
+          x: b.x + ox,
+          y: b.y + oy,
+        }));
+        frame.hurtboxes = frame.hurtboxes?.map((b) => ({
+          ...b,
+          x: b.x + ox,
+          y: b.y + oy,
+        }));
+        frame.sockets = frame.sockets?.map((s) => ({
+          ...s,
+          x: s.x + ox,
+          y: s.y + oy,
+        }));
+      }
+    }
+
+    if (live.pivot) {
+      live.pivot =
+        mode === 'scale'
+          ? { x: Math.round(live.pivot.x * sx), y: Math.round(live.pivot.y * sy) }
+          : { x: live.pivot.x + ox, y: live.pivot.y + oy };
+    }
+
+    if (live.slices) {
+      live.slices = live.slices.map((sl) =>
+        mode === 'scale'
+          ? {
+              ...sl,
+              x: Math.round(sl.x * sx),
+              y: Math.round(sl.y * sy),
+              w: Math.max(1, Math.round(sl.w * sx)),
+              h: Math.max(1, Math.round(sl.h * sy)),
+              left: Math.round(sl.left * sx),
+              right: Math.round(sl.right * sx),
+              top: Math.round(sl.top * sy),
+              bottom: Math.round(sl.bottom * sy),
+            }
+          : { ...sl, x: sl.x + ox, y: sl.y + oy }
+      );
+    }
+
+    live.width = newW;
+    live.height = newH;
+    this.project.set({ ...live });
+    this.zoom.set(this.computeIdealZoom(newW, newH));
+    this.notifyRevision(`Lienzo redimensionado a ${newW}×${newH}`);
+  }
+
+  commitActiveBufferMutation(message?: string): void {
+    this.syncActiveEditSideEffects();
+    this.notifyRevision(message);
   }
 
   private syncActiveEditSideEffects(): void {
@@ -1283,6 +1452,52 @@ export class EditorStoreService {
     this.notifyRevision(`"${top.name}" combinada con "${bottom.name}"`);
   }
 
+  flattenVisibleLayers(name = 'Flattened'): Layer | null {
+    const proj = this.project();
+    if (proj.layers.length === 0) return null;
+
+    this.commitFloatingSelection(true);
+    this.pushUndoSnapshot('Aplanar capas visibles');
+
+    const live = this.project();
+    const composedPerFrame = live.frames.map((_f, idx) =>
+      compositeFrameAdvanced(
+        live.frames[idx],
+        live.layers,
+        live.components,
+        live.width,
+        live.height,
+        { frameIndex: idx }
+      )
+    );
+
+    const flatLayer: Layer = {
+      id: createId('layer'),
+      name: name.trim() || 'Flattened',
+      visible: true,
+      locked: false,
+      alphaLock: false,
+      opacity: 1,
+      type: 'pixel',
+      parentId: null,
+      blendMode: 'normal',
+      clippingMask: false,
+    };
+
+    live.layers = [flatLayer];
+    for (let i = 0; i < live.frames.length; i++) {
+      live.frames[i].cels = { [flatLayer.id]: composedPerFrame[i] };
+      live.frames[i].instances = [];
+      live.frames[i].celLinks = {};
+    }
+
+    this.activeLayerId.set(flatLayer.id);
+    this.selectedInstanceId.set(null);
+    this.project.set({ ...live });
+    this.notifyRevision(`Capas aplanadas en "${flatLayer.name}"`);
+    return flatLayer;
+  }
+
   updateLayer(layerId: string, patch: Partial<Layer>): void {
     const proj = this.project();
     const layer = proj.layers.find((l) => l.id === layerId);
@@ -1646,6 +1861,35 @@ export class EditorStoreService {
       toFrame: t,
     });
     this.notifyRevision(`Etiqueta "${name}" creada`);
+  }
+
+  updateTag(tagId: string, patch: Partial<Omit<AnimationTag, 'id'>>): boolean {
+    const proj = this.project();
+    const tag = proj.tags.find((t) => t.id === tagId);
+    if (!tag) return false;
+    this.pushUndoSnapshot('Editar etiqueta');
+    const liveTag = this.project().tags.find((t) => t.id === tagId);
+    if (!liveTag) return false;
+    if (patch.name !== undefined) {
+      const clean = patch.name.trim();
+      if (clean) liveTag.name = clean;
+    }
+    if (patch.color !== undefined) {
+      liveTag.color = patch.color;
+    }
+    const maxIdx = Math.max(0, this.project().frames.length - 1);
+    const nextFrom =
+      patch.fromFrame !== undefined
+        ? Math.max(0, Math.min(Math.round(patch.fromFrame), maxIdx))
+        : liveTag.fromFrame;
+    const nextTo =
+      patch.toFrame !== undefined
+        ? Math.max(nextFrom, Math.min(Math.round(patch.toFrame), maxIdx))
+        : Math.max(nextFrom, liveTag.toFrame);
+    liveTag.fromFrame = nextFrom;
+    liveTag.toFrame = nextTo;
+    this.notifyRevision(`Etiqueta "${liveTag.name}" actualizada`);
+    return true;
   }
 
   deleteTag(tagId: string): void {

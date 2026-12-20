@@ -7,6 +7,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { ColorMode, TiledMode } from '../../core/models/project.models';
+import { AgentBridgeService } from '../../core/agent/agent-bridge.service';
 import { AppLanguage, I18nService } from '../../core/i18n/i18n.service';
 import { EditorStoreService } from '../../core/services/editor-store.service';
 import { IconComponent } from '../icon/icon.component';
@@ -195,6 +196,14 @@ import { IconComponent } from '../icon/icon.component';
             </p>
           </div>
 
+          <div class="mcp-config-box">
+            <div class="mcp-config-head">
+              <span class="mcp-config-title">{{ i18n.t('settings.agentConfigTitle') }}</span>
+              <span class="mcp-config-hint">{{ i18n.t('settings.agentConfigHint') }}</span>
+            </div>
+            <pre class="mcp-config-preview mono">{{ agentBridge.buildMcpConfigSnippet() }}</pre>
+          </div>
+
           <div class="actions-row">
             <button type="button" class="action-btn" (click)="resetPanelLayout()">
               <app-icon name="panelCollapse" [size]="14" />
@@ -208,6 +217,89 @@ import { IconComponent } from '../icon/icon.component';
 
           @if (feedbackKey(); as key) {
             <p class="feedback-note" role="status">{{ i18n.t(key) }}</p>
+          }
+        </section>
+
+        <!-- AI Agent Control (MCP Bridge) -->
+        <section class="settings-section">
+          <div class="section-head">
+            <h2 class="section-title">{{ i18n.t('settings.agentSection') }}</h2>
+            <p class="section-desc">{{ i18n.t('settings.agentSectionDesc') }}</p>
+          </div>
+
+          <label class="toggle-row">
+            <span class="toggle-copy">
+              <span class="toggle-label">
+                <app-icon name="sparkles" [size]="14" />
+                {{ i18n.t('settings.agentBridgeToggle') }}
+              </span>
+              <span class="toggle-desc">{{ i18n.t('settings.agentBridgeToggleDesc') }}</span>
+            </span>
+            <input
+              type="checkbox"
+              class="studio-switch"
+              [checked]="agentBridge.status()?.enabled ?? false"
+              [disabled]="!agentBridge.isTauri()"
+              (change)="onToggleAgentBridge($event)"
+            />
+          </label>
+
+          <div class="agent-status-card">
+            <div class="agent-status-row">
+              <span
+                class="agent-dot"
+                [class.online]="!agentBridge.isTauri() || (agentBridge.status()?.running ?? false)"
+                aria-hidden="true"
+              ></span>
+              <span class="agent-status-text mono">
+                @if (!agentBridge.isTauri()) {
+                  {{ i18n.t('settings.agentStatusWebMode') }}
+                } @else if (agentBridge.status()?.running && agentBridge.status()?.url) {
+                  {{ i18n.t('settings.agentStatusRunning', { url: agentBridge.status()!.url! }) }}
+                } @else {
+                  {{ i18n.t('settings.agentStatusDisabled') }}
+                }
+              </span>
+              <span class="agent-count mono">
+                {{
+                  i18n.t('settings.agentRequestsCount', {
+                    count: agentBridge.isTauri()
+                      ? (agentBridge.status()?.requestCount ?? 0)
+                      : agentBridge.recentActivity().length,
+                  })
+                }}
+              </span>
+            </div>
+            @if (agentBridge.isTauri() && agentBridge.status()?.discoveryPath) {
+              <div class="agent-meta mono">
+                {{ i18n.t('settings.agentDiscoveryPath') }}: {{ agentBridge.status()!.discoveryPath }}
+              </div>
+            }
+          </div>
+
+          <div class="mcp-config-box">
+            <div class="mcp-config-head">
+              <span class="mcp-config-title">{{ i18n.t('settings.agentConfigTitle') }}</span>
+              <span class="mcp-config-hint">{{ i18n.t('settings.agentConfigHint') }}</span>
+            </div>
+            <pre class="mcp-config-preview mono">{{ agentBridge.buildMcpConfigSnippet() }}</pre>
+          </div>
+
+          <div class="actions-row">
+            <button type="button" class="action-btn" (click)="copyMcpConfig()">
+              <app-icon name="copy" [size]="14" />
+              {{ i18n.t('settings.agentCopyMcpConfig') }}
+            </button>
+            @if (agentBridge.isTauri()) {
+              <button type="button" class="action-btn" (click)="regenerateAgentToken()">
+                <app-icon name="rotate" [size]="14" />
+                {{ i18n.t('settings.agentRegenerateToken') }}
+              </button>
+            }
+          </div>
+
+          @if (agentFeedbackKey(); as aKey) {
+            <p class="feedback-note" role="status">{{ i18n.t(aKey) }}</p>
           }
         </section>
       </div>
@@ -532,6 +624,95 @@ import { IconComponent } from '../icon/icon.component';
         color: var(--accent-hover);
       }
 
+      .agent-status-card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 9px 11px;
+        border-radius: 8px;
+        background: var(--bg-app);
+        border: 1px solid var(--border-subtle);
+      }
+
+      .agent-status-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .agent-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--text-muted);
+        flex-shrink: 0;
+      }
+
+      .agent-dot.online {
+        background: #38d9a9;
+        box-shadow: 0 0 8px rgba(56, 217, 169, 0.55);
+      }
+
+      .agent-status-text {
+        font-size: 11.5px;
+        color: var(--text-primary);
+        flex: 1;
+        min-width: 140px;
+      }
+
+      .agent-count {
+        font-size: 11px;
+        color: var(--text-muted);
+      }
+
+      .agent-meta {
+        font-size: 11px;
+        color: var(--text-muted);
+        word-break: break-all;
+      }
+
+      .mcp-config-box {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 9px 11px;
+        border-radius: 8px;
+        background: var(--bg-app);
+        border: 1px solid var(--border-subtle);
+      }
+
+      .mcp-config-head {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .mcp-config-title {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .mcp-config-hint {
+        font-size: 11px;
+        color: var(--text-muted);
+        line-height: 1.35;
+      }
+
+      .mcp-config-preview {
+        margin: 0;
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-subtle);
+        font-size: 11px;
+        line-height: 1.45;
+        color: var(--accent-hover);
+        overflow-x: auto;
+        user-select: all;
+      }
+
       .dlg-footer {
         display: flex;
         justify-content: flex-end;
@@ -562,11 +743,13 @@ import { IconComponent } from '../icon/icon.component';
 export class SettingsModalComponent {
   readonly i18n = inject(I18nService);
   readonly store = inject(EditorStoreService);
+  readonly agentBridge = inject(AgentBridgeService);
 
   private readonly dialogEl = viewChild.required<ElementRef<HTMLDialogElement>>('dialogEl');
   private pointerDownOnBackdrop = false;
 
   readonly feedbackKey = signal<string | null>(null);
+  readonly agentFeedbackKey = signal<string | null>(null);
 
   readonly tiledOptions: ReadonlyArray<{ value: TiledMode; labelKey: string }> = [
     { value: 'none', labelKey: 'canvas.tiledNone' },
@@ -577,6 +760,8 @@ export class SettingsModalComponent {
 
   open(): void {
     this.feedbackKey.set(null);
+    this.agentFeedbackKey.set(null);
+    void this.agentBridge.refreshStatus();
     const dlg = this.dialogEl().nativeElement;
     if (!dlg.open) {
       dlg.showModal();
@@ -628,6 +813,31 @@ export class SettingsModalComponent {
   async clearRecovery(): Promise<void> {
     await this.store.dismissAutosaveRecovery();
     this.feedbackKey.set('settings.recoveryCleared');
+  }
+
+  async onToggleAgentBridge(ev: Event): Promise<void> {
+    const checked = (ev.target as HTMLInputElement).checked;
+    await this.agentBridge.setEnabled(checked);
+    this.agentFeedbackKey.set(
+      checked ? 'settings.agentBridgeEnabledMsg' : 'settings.agentBridgeDisabledMsg'
+    );
+  }
+
+  async copyMcpConfig(): Promise<void> {
+    const snippet = this.agentBridge.buildMcpConfigSnippet();
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(snippet);
+      }
+      this.agentFeedbackKey.set('settings.agentConfigCopied');
+    } catch {
+      this.agentFeedbackKey.set('settings.agentConfigCopied');
+    }
+  }
+
+  async regenerateAgentToken(): Promise<void> {
+    await this.agentBridge.regenerateToken();
+    this.agentFeedbackKey.set('settings.agentTokenRegenerated');
   }
 
   formatTime(timestamp: number): string {
