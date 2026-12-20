@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, ElementRef, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, inject, viewChild } from '@angular/core';
+import { I18nService } from '../../core/i18n/i18n.service';
 import { IconComponent } from '../icon/icon.component';
 
 @Component({
@@ -9,56 +10,89 @@ import { IconComponent } from '../icon/icon.component';
   template: `
     <dialog
       #dialogEl
-      class="studio-dialog"
+      class="studio-dialog shortcuts-dialog"
       aria-labelledby="shortcuts-title"
       (pointerdown)="onBackdropPointerDown($event)"
       (pointerup)="onBackdropPointerUp($event)"
     >
       <header class="dlg-header">
-        <h1 id="shortcuts-title" class="dlg-title">Atajos de teclado — Spritarium</h1>
+        <h1 id="shortcuts-title" class="dlg-title">{{ i18n.t('shortcuts.title') }}</h1>
         <form method="dialog">
-          <button type="submit" class="close-btn" aria-label="Cerrar" autofocus>
+          <button
+            type="submit"
+            class="close-btn"
+            [attr.aria-label]="i18n.t('common.close')"
+            autofocus
+          >
             <app-icon name="close" [size]="16" />
           </button>
         </form>
       </header>
 
-      <div class="dlg-body">
+      <div class="dlg-body studio-scroll">
         <div class="shortcuts-grid">
           <div class="group">
-            <h2>Herramientas</h2>
+            <h2>{{ i18n.t('shortcuts.tools') }}</h2>
             <dl>
-              <div><dt>B</dt><dd>Lápiz</dd></div>
-              <div><dt>E</dt><dd>Borrador</dd></div>
-              <div><dt>G</dt><dd>Bote de pintura</dd></div>
-              <div><dt>I / Alt+clic</dt><dd>Cuentagotas</dd></div>
-              <div><dt>L</dt><dd>Línea pixel-perfect</dd></div>
-              <div><dt>R / O</dt><dd>Rectángulo / Elipse</dd></div>
-              <div><dt>M</dt><dd>Selección y mover instancias</dd></div>
-              <div><dt>H / Espacio</dt><dd>Mover lienzo (Pan)</dd></div>
-              <div><dt>X</dt><dd>Intercambiar color primario/secundario</dd></div>
+              <div><dt>B</dt><dd>{{ i18n.t('tools.pencil') }}</dd></div>
+              <div><dt>E</dt><dd>{{ i18n.t('tools.eraser') }}</dd></div>
+              <div><dt>G</dt><dd>{{ i18n.t('tools.bucket') }}</dd></div>
+              <div><dt>I / Alt+Click</dt><dd>{{ i18n.t('tools.eyedropper') }}</dd></div>
+              <div><dt>L</dt><dd>{{ i18n.t('tools.line') }}</dd></div>
+              <div><dt>R / O</dt><dd>{{ i18n.t('tools.rect') }} / {{ i18n.t('tools.ellipse') }}</dd></div>
+              <div><dt>M</dt><dd>{{ i18n.t('tools.select') }}</dd></div>
+              <div><dt>Q</dt><dd>{{ i18n.t('tools.lasso') }}</dd></div>
+              <div><dt>W</dt><dd>{{ i18n.t('tools.wand') }}</dd></div>
+              <div><dt>D</dt><dd>{{ i18n.t('tools.dither') }}</dd></div>
+              <div><dt>S</dt><dd>{{ i18n.t('tools.shading') }}</dd></div>
+              <div><dt>U</dt><dd>{{ i18n.t('tools.customBrush') }}</dd></div>
+              <div><dt>K</dt><dd>{{ i18n.t('tools.collision') }}</dd></div>
+              <div><dt>H / Space</dt><dd>{{ i18n.t('tools.pan') }}</dd></div>
+              <div><dt>X</dt><dd>{{ i18n.t('palette.swapColors') }}</dd></div>
             </dl>
           </div>
 
-          <div class="group">
-            <h2>Animación y Edición</h2>
-            <dl>
-              <div><dt>Enter</dt><dd>Reproducir / Pausar animación</dd></div>
-              <div><dt>, / .</dt><dd>Fotograma anterior / siguiente</dd></div>
-              <div><dt>Ctrl + Z</dt><dd>Deshacer</dd></div>
-              <div><dt>Ctrl + Y</dt><dd>Rehacer</dd></div>
-              <div><dt>Ctrl + C / V</dt><dd>Copiar / Pegar selección</dd></div>
-              <div><dt>Supr</dt><dd>Borrar selección</dd></div>
-              <div><dt>Esc</dt><dd>Deseleccionar / Salir de edición de componente</dd></div>
-              <div><dt>+ / - / 0</dt><dd>Zoom acercar / alejar / centrar</dd></div>
-              <div><dt>Ctrl + S</dt><dd>Guardar proyecto</dd></div>
-            </dl>
+          <div class="col-stack">
+            <div class="group">
+              <h2>{{ i18n.t('shortcuts.edit') }}</h2>
+              <dl>
+                <div><dt>Ctrl + Z</dt><dd>{{ i18n.t('menu.undo') }}</dd></div>
+                <div><dt>Ctrl + Y</dt><dd>{{ i18n.t('menu.redo') }}</dd></div>
+                <div><dt>Ctrl + C / V</dt><dd>{{ i18n.t('menu.copy') }} / {{ i18n.t('menu.paste') }}</dd></div>
+                <div><dt>Del</dt><dd>{{ i18n.t('menu.delete') }}</dd></div>
+                <div><dt>Esc</dt><dd>{{ i18n.t('common.clear') }} / {{ i18n.t('canvas.exitComponentEdit') }}</dd></div>
+              </dl>
+            </div>
+
+            <div class="group">
+              <h2>{{ i18n.t('shortcuts.animation') }}</h2>
+              <dl>
+                <div><dt>Enter</dt><dd>{{ i18n.t('menu.playPause') }}</dd></div>
+                <div><dt>, / .</dt><dd>{{ i18n.t('timeline.onionPrev') }} / {{ i18n.t('timeline.onionNext') }}</dd></div>
+                <div><dt>+ / - / 0</dt><dd>{{ i18n.t('canvas.zoom') }} / {{ i18n.t('canvas.fit') }}</dd></div>
+              </dl>
+            </div>
+
+            <div class="group">
+              <h2>{{ i18n.t('shortcuts.general') }}</h2>
+              <dl>
+                <div><dt>Ctrl + S</dt><dd>{{ i18n.t('menu.saveProject') }}</dd></div>
+                <div><dt>Ctrl + E</dt><dd>{{ i18n.t('menu.export') }}</dd></div>
+                <div><dt>Ctrl + ,</dt><dd>{{ i18n.t('settings.title') }}</dd></div>
+                <div><dt>F1</dt><dd>{{ i18n.t('menu.userGuide') }}</dd></div>
+                <div><dt>?</dt><dd>{{ i18n.t('menu.shortcuts') }}</dd></div>
+              </dl>
+            </div>
           </div>
         </div>
       </div>
     </dialog>
   `,
   styles: [`
+    .shortcuts-dialog {
+      max-width: min(94vw, 680px);
+    }
+
     .dlg-header {
       display: flex;
       align-items: center;
@@ -92,12 +126,20 @@ import { IconComponent } from '../icon/icon.component';
 
     .dlg-body {
       padding: 16px 18px 20px;
+      max-height: min(76vh, 560px);
+      overflow-y: auto;
     }
 
     .shortcuts-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 20px;
+      gap: 22px;
+    }
+
+    .col-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
     }
 
     .group h2 {
@@ -142,6 +184,7 @@ import { IconComponent } from '../icon/icon.component';
   `],
 })
 export class ShortcutsModalComponent {
+  readonly i18n = inject(I18nService);
   private readonly dialogRef = viewChild.required<ElementRef<HTMLDialogElement>>('dialogEl');
   private pressedOutside = false;
 
@@ -152,13 +195,15 @@ export class ShortcutsModalComponent {
   onBackdropPointerDown(e: PointerEvent): void {
     const d = this.dialogRef().nativeElement;
     const r = d.getBoundingClientRect();
-    this.pressedOutside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    this.pressedOutside =
+      e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   }
 
   onBackdropPointerUp(e: PointerEvent): void {
     const d = this.dialogRef().nativeElement;
     const r = d.getBoundingClientRect();
-    const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    const outside =
+      e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     if (this.pressedOutside && outside) {
       d.close();
     }

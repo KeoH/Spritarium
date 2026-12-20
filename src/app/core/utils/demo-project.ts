@@ -1,4 +1,5 @@
 import {
+  ComponentInstance,
   ComponentMaster,
   createId,
   Frame,
@@ -43,6 +44,10 @@ export function createStarterProject(): SpriteProject {
     locked: false,
     alphaLock: false,
     opacity: 0.45,
+    type: 'pixel',
+    parentId: null,
+    blendMode: 'normal',
+    clippingMask: false,
   };
   const layerBody: Layer = {
     id: createId('layer'),
@@ -51,6 +56,10 @@ export function createStarterProject(): SpriteProject {
     locked: false,
     alphaLock: false,
     opacity: 1,
+    type: 'pixel',
+    parentId: null,
+    blendMode: 'normal',
+    clippingMask: false,
   };
   const layerGear: Layer = {
     id: createId('layer'),
@@ -59,6 +68,10 @@ export function createStarterProject(): SpriteProject {
     locked: false,
     alphaLock: false,
     opacity: 1,
+    type: 'pixel',
+    parentId: null,
+    blendMode: 'normal',
+    clippingMask: false,
   };
 
   // Reusable Component 1: Pixel Sword (9x11)
@@ -95,12 +108,14 @@ export function createStarterProject(): SpriteProject {
     height: 11,
     pixels: swordPixels,
     createdAt: Date.now(),
+    folder: 'Armas',
+    tags: ['arma', 'espada'],
   };
 
-  // Reusable Component 2: Sparkle Star (7x7)
-  const starPixels = createEmptyPixels(7, 7);
+  // Reusable Component 2: Animated 2-frame Sparkle Star (7x7)
+  const starPixelsFrame0 = createEmptyPixels(7, 7);
   drawAsciiArt(
-    starPixels,
+    starPixelsFrame0,
     7,
     7,
     [
@@ -117,13 +132,38 @@ export function createStarterProject(): SpriteProject {
       W: '#f4f4f4',
     }
   );
+  const starPixelsFrame1 = createEmptyPixels(7, 7);
+  drawAsciiArt(
+    starPixelsFrame1,
+    7,
+    7,
+    [
+      '.......',
+      '.Y...Y.',
+      '..YWY..',
+      '..WWW..',
+      '..YWY..',
+      '.Y...Y.',
+      '.......',
+    ],
+    {
+      Y: '#ffcd75',
+      W: '#f4f4f4',
+    }
+  );
   const compStar: ComponentMaster = {
     id: createId('comp'),
     name: 'Destello',
     width: 7,
     height: 7,
-    pixels: starPixels,
+    pixels: starPixelsFrame0,
     createdAt: Date.now(),
+    folder: 'Efectos',
+    tags: ['efecto', 'brillo', 'animado'],
+    frames: [
+      { id: createId('cframe'), durationMs: 160, pixels: starPixelsFrame0 },
+      { id: createId('cframe'), durationMs: 160, pixels: starPixelsFrame1 },
+    ],
   };
 
   const slimePalette: Record<string, string> = {
@@ -208,7 +248,7 @@ export function createStarterProject(): SpriteProject {
     drawAsciiArt(celShadow, width, height, spec.shadow, { O: '#1a1c2c' }, spec.sx, spec.sy);
     drawAsciiArt(celBody, width, height, spec.body, slimePalette, spec.bx, spec.by);
 
-    const instances = [
+    const instances: ComponentInstance[] = [
       {
         id: createId('inst'),
         componentId: compSword.id,
@@ -231,6 +271,8 @@ export function createStarterProject(): SpriteProject {
         flipX: false,
         flipY: false,
         opacity: 1,
+        frameOffset: 0,
+        animated: true,
       });
     }
 
@@ -243,6 +285,40 @@ export function createStarterProject(): SpriteProject {
         [layerGear.id]: celGear,
       },
       instances,
+      celLinks: {},
+      hitboxes: [
+        {
+          id: createId('hbox'),
+          name: 'Filo_Espada',
+          kind: 'hitbox',
+          x: spec.swordX + 1,
+          y: spec.swordY,
+          w: 7,
+          h: 7,
+          color: '#ff5c7c',
+        },
+      ],
+      hurtboxes: [
+        {
+          id: createId('hbox'),
+          name: 'Cuerpo',
+          kind: 'hurtbox',
+          x: spec.bx + 1,
+          y: spec.by + 1,
+          w: 14,
+          h: 10,
+          color: '#38d9a9',
+        },
+      ],
+      sockets: [
+        {
+          id: createId('sock'),
+          name: 'Mano_Arma',
+          x: spec.swordX + 4,
+          y: spec.swordY + 8,
+          color: '#ffd166',
+        },
+      ],
     };
   });
 
@@ -260,6 +336,10 @@ export function createStarterProject(): SpriteProject {
     components: [compSword, compStar],
     references: [],
     palette: [...PALETTE_PRESETS[0].colors],
+    colorMode: 'rgba',
+    tiledMode: 'none',
+    pivot: { x: Math.floor(width / 2), y: Math.max(0, height - 1) },
+    slices: [],
   };
 }
 
@@ -271,6 +351,10 @@ export function createBlankProject(name: string, width: number, height: number):
     locked: false,
     alphaLock: false,
     opacity: 1,
+    type: 'pixel',
+    parentId: null,
+    blendMode: 'normal',
+    clippingMask: false,
   };
   const frame: Frame = {
     id: createId('frame'),
@@ -279,6 +363,10 @@ export function createBlankProject(name: string, width: number, height: number):
       [baseLayer.id]: createEmptyPixels(width, height),
     },
     instances: [],
+    celLinks: {},
+    hitboxes: [],
+    hurtboxes: [],
+    sockets: [],
   };
 
   return {
@@ -292,5 +380,9 @@ export function createBlankProject(name: string, width: number, height: number):
     components: [],
     references: [],
     palette: [...PALETTE_PRESETS[0].colors],
+    colorMode: 'rgba',
+    tiledMode: 'none',
+    pivot: { x: Math.floor(width / 2), y: Math.max(0, height - 1) },
+    slices: [],
   };
 }
