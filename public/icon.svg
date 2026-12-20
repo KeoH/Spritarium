@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#181F2E"/>
+      <stop offset="55%" stop-color="#0F141F"/>
+      <stop offset="100%" stop-color="#090C12"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#63E6BE"/>
+      <stop offset="50%" stop-color="#38D9A9"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <radialGradient id="glowGrad" cx="44%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#38D9A9" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Modern squircle background (Divyr-inspired obsidian frame) -->
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bgGrad)" stroke="#2A344B" stroke-width="4"/>
+
+  <!-- Subtle inner ambient glow -->
+  <circle cx="114" cy="126" r="96" fill="url(#glowGrad)"/>
+
+  <!-- 2x2 pixel grid motif in top-right (clear negative space from monogram) -->
+  <g opacity="0.92">
+    <rect x="174" y="42" width="16" height="16" rx="4" fill="#38D9A9"/>
+    <rect x="196" y="42" width="16" height="16" rx="4" fill="#38BDF8" opacity="0.72"/>
+    <rect x="196" y="64" width="16" height="16" rx="4" fill="#38D9A9" opacity="0.45"/>
+    <rect x="174" y="64" width="16" height="16" rx="4" fill="#6366F1" opacity="0.55"/>
+  </g>
+
+  <!-- Bold geometric "S" monogram -->
+  <path
+    d="M 140 94
+       C 138 85 131 80 121 80
+       L 98 80
+       C 86 80 79 87 79 97
+       C 79 107 86 113 99 116
+       L 132 124
+       C 157 130 172 145 172 167
+       C 172 192 152 206 123 206
+       L 86 206
+       C 68 206 56 196 54 180
+       L 84 176
+       C 86 183 92 186 101 186
+       L 123 186
+       C 136 186 143 179 143 169
+       C 143 159 136 153 123 150
+       L 90 142
+       C 66 136 52 122 52 100
+       C 52 75 71 60 99 60
+       L 126 60
+       C 146 60 160 70 164 88
+       Z"
+    fill="url(#accentGrad)"
+  />
+
+  <!-- Pixel spark accents -->
+  <rect x="184" y="152" width="16" height="16" rx="4" fill="#38BDF8" opacity="0.92"/>
+  <rect x="176" y="178" width="10" height="10" rx="2.5" fill="#E6EDF3" opacity="0.9"/>
+</svg>

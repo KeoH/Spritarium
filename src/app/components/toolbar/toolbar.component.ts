@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { I18nService } from '../../core/i18n/i18n.service';
 import { ToolType } from '../../core/models/project.models';
 import { EditorStoreService } from '../../core/services/editor-store.service';
 import { IconComponent, IconName } from '../icon/icon.component';
 
 interface ToolItem {
   id: ToolType;
-  label: string;
+  labelKey: string;
   shortcut: string;
   icon: IconName;
 }
@@ -16,46 +17,55 @@ interface ToolItem {
   imports: [IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <aside class="toolbar" aria-label="Herramientas de dibujo">
-      <div class="tool-group">
-        @for (tool of tools; track tool.id) {
-          <button
-            type="button"
-            class="tool-btn"
-            [class.active]="store.activeTool() === tool.id"
-            [title]="tool.label + ' (' + tool.shortcut + ')'"
-            [attr.aria-label]="tool.label"
-            [attr.aria-pressed]="store.activeTool() === tool.id"
-            (click)="selectTool(tool.id)"
-          >
-            <app-icon [name]="tool.icon" [size]="18" />
-            <span class="shortcut-badge">{{ tool.shortcut }}</span>
-          </button>
+    <aside class="toolbar" [attr.aria-label]="i18n.t('shortcuts.tools')">
+      <div class="tool-scroll">
+        @for (group of toolGroups; track $index; let last = $last) {
+          <div class="tool-group">
+            @for (tool of group; track tool.id) {
+              <button
+                type="button"
+                class="tool-btn"
+                [class.active]="store.activeTool() === tool.id"
+                [title]="i18n.t(tool.labelKey) + ' (' + tool.shortcut + ')'"
+                [attr.aria-label]="i18n.t(tool.labelKey)"
+                [attr.aria-pressed]="store.activeTool() === tool.id"
+                (click)="selectTool(tool.id)"
+              >
+                <app-icon [name]="tool.icon" [size]="17" />
+                <span class="shortcut-badge">{{ tool.shortcut }}</span>
+              </button>
+            }
+          </div>
+          @if (!last) {
+            <div class="group-divider"></div>
+          }
         }
       </div>
 
       <div class="divider"></div>
 
-      <div class="color-stack" title="Color primario / secundario (X para intercambiar)">
+      <div class="color-stack" [title]="i18n.t('palette.swapColors') + ' (X)'">
         <button
           type="button"
           class="swatch secondary"
           [style.background]="store.secondaryColor()"
-          aria-label="Color secundario"
+          [attr.aria-label]="i18n.t('palette.secondary')"
+          [title]="i18n.t('palette.secondary') + ': ' + store.secondaryColor()"
           (click)="store.swapColors()"
         ></button>
         <button
           type="button"
           class="swatch primary"
           [style.background]="store.primaryColor()"
-          aria-label="Color primario"
+          [attr.aria-label]="i18n.t('palette.primary')"
+          [title]="i18n.t('palette.primary') + ': ' + store.primaryColor()"
           (click)="store.swapColors()"
         ></button>
         <button
           type="button"
           class="swap-btn"
-          title="Intercambiar colores (X)"
-          aria-label="Intercambiar colores"
+          [title]="i18n.t('palette.swapColors') + ' (X)'"
+          [attr.aria-label]="i18n.t('palette.swapColors')"
           (click)="store.swapColors()"
         >
           <app-icon name="swap" [size]="12" />
@@ -67,32 +77,62 @@ interface ToolItem {
     :host {
       display: flex;
       flex-shrink: 0;
+      min-height: 0;
     }
 
     .toolbar {
       width: 54px;
+      height: 100%;
+      min-height: 0;
       background: var(--bg-panel);
       border-right: 1px solid var(--border-subtle);
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 8px 6px;
-      gap: 6px;
+      padding: 6px 5px 8px;
+      gap: 4px;
       z-index: 5;
+      overflow: hidden;
+    }
+
+    .tool-scroll {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      overflow-y: auto;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      scrollbar-width: none;
+    }
+
+    .tool-scroll::-webkit-scrollbar {
+      display: none;
     }
 
     .tool-group {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
       width: 100%;
       align-items: center;
+    }
+
+    .group-divider {
+      width: 24px;
+      height: 1px;
+      background: var(--border-subtle);
+      margin: 2px 0;
+      flex-shrink: 0;
     }
 
     .tool-btn {
       position: relative;
       width: 40px;
-      height: 38px;
+      height: 32px;
+      flex-shrink: 0;
       border-radius: var(--radius-md);
       border: 1px solid transparent;
       background: transparent;
@@ -117,9 +157,9 @@ interface ToolItem {
     .shortcut-badge {
       position: absolute;
       right: 3px;
-      bottom: 2px;
+      bottom: 1px;
       font-family: var(--font-mono);
-      font-size: 9px;
+      font-size: 8.5px;
       opacity: 0.65;
       line-height: 1;
     }
@@ -128,15 +168,16 @@ interface ToolItem {
       width: 28px;
       height: 1px;
       background: var(--border-subtle);
-      margin: 4px 0;
+      margin: 2px 0;
+      flex-shrink: 0;
     }
 
     .color-stack {
       position: relative;
       width: 38px;
       height: 44px;
-      margin-top: auto;
-      margin-bottom: 4px;
+      flex-shrink: 0;
+      margin-bottom: 2px;
     }
 
     .swatch {
@@ -185,17 +226,32 @@ interface ToolItem {
 })
 export class ToolbarComponent {
   readonly store = inject(EditorStoreService);
+  readonly i18n = inject(I18nService);
 
-  readonly tools: ToolItem[] = [
-    { id: 'pencil', label: 'Lápiz', shortcut: 'B', icon: 'pencil' },
-    { id: 'eraser', label: 'Borrador', shortcut: 'E', icon: 'eraser' },
-    { id: 'bucket', label: 'Bote de pintura', shortcut: 'G', icon: 'bucket' },
-    { id: 'eyedropper', label: 'Cuentagotas', shortcut: 'I', icon: 'eyedropper' },
-    { id: 'line', label: 'Línea pixel-perfect', shortcut: 'L', icon: 'line' },
-    { id: 'rect', label: 'Rectángulo', shortcut: 'R', icon: 'rect' },
-    { id: 'ellipse', label: 'Elipse', shortcut: 'O', icon: 'ellipse' },
-    { id: 'select', label: 'Selección / Mover', shortcut: 'M', icon: 'select' },
-    { id: 'pan', label: 'Mover lienzo', shortcut: 'H', icon: 'pan' },
+  readonly toolGroups: ToolItem[][] = [
+    [
+      { id: 'pencil', labelKey: 'tools.pencil', shortcut: 'B', icon: 'pencil' },
+      { id: 'eraser', labelKey: 'tools.eraser', shortcut: 'E', icon: 'eraser' },
+      { id: 'bucket', labelKey: 'tools.bucket', shortcut: 'G', icon: 'bucket' },
+      { id: 'eyedropper', labelKey: 'tools.eyedropper', shortcut: 'I', icon: 'eyedropper' },
+      { id: 'line', labelKey: 'tools.line', shortcut: 'L', icon: 'line' },
+      { id: 'rect', labelKey: 'tools.rect', shortcut: 'R', icon: 'rect' },
+      { id: 'ellipse', labelKey: 'tools.ellipse', shortcut: 'O', icon: 'ellipse' },
+    ],
+    [
+      { id: 'select', labelKey: 'tools.select', shortcut: 'M', icon: 'select' },
+      { id: 'lasso', labelKey: 'tools.lasso', shortcut: 'Q', icon: 'lasso' },
+      { id: 'wand', labelKey: 'tools.wand', shortcut: 'W', icon: 'wand' },
+    ],
+    [
+      { id: 'dither', labelKey: 'tools.dither', shortcut: 'D', icon: 'dither' },
+      { id: 'shading', labelKey: 'tools.shading', shortcut: 'S', icon: 'shading' },
+      { id: 'custom-brush', labelKey: 'tools.customBrush', shortcut: 'U', icon: 'stamp' },
+    ],
+    [
+      { id: 'collision', labelKey: 'tools.collision', shortcut: 'K', icon: 'collision' },
+      { id: 'pan', labelKey: 'tools.pan', shortcut: 'H', icon: 'pan' },
+    ],
   ];
 
   selectTool(tool: ToolType): void {

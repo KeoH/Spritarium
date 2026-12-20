@@ -526,6 +526,80 @@ export function hasNonEmptyPixels(buf: Uint8ClampedArray | undefined): boolean {
   return false;
 }
 
+export interface OnionSkinTarget {
+  frameIndex: number;
+  kind: 'prev' | 'next';
+  alpha: number;
+}
+
+/**
+ * Computes the ordered list of neighbor frames (farthest first) and opacities for onion skinning.
+ */
+export function getOnionSkinTargets(
+  currIdx: number,
+  totalFrames: number,
+  prevFrames: number,
+  nextFrames: number,
+  baseOpacity: number,
+  loop = false
+): OnionSkinTarget[] {
+  if (totalFrames < 2) return [];
+
+  const targets: OnionSkinTarget[] = [];
+  const visited = new Set<number>([currIdx]);
+
+  // Previous frames (farthest -> nearest so nearest paints on top)
+  const prevHits: Array<{ idx: number; d: number }> = [];
+  for (let d = 1; d <= prevFrames; d++) {
+    const raw = currIdx - d;
+    if (!loop && raw < 0) break;
+    const idx = ((raw % totalFrames) + totalFrames) % totalFrames;
+    if (visited.has(idx)) continue;
+    visited.add(idx);
+    prevHits.push({ idx, d });
+  }
+  for (let i = prevHits.length - 1; i >= 0; i--) {
+    const { idx, d } = prevHits[i];
+    const alpha = Math.max(0.12, Math.min(0.9, baseOpacity * (1 - (d - 1) / (prevFrames + 1))));
+    targets.push({ frameIndex: idx, kind: 'prev', alpha });
+  }
+
+  // Next frames (farthest -> nearest)
+  const nextHits: Array<{ idx: number; d: number }> = [];
+  for (let d = 1; d <= nextFrames; d++) {
+    const raw = currIdx + d;
+    if (!loop && raw >= totalFrames) break;
+    const idx = ((raw % totalFrames) + totalFrames) % totalFrames;
+    if (visited.has(idx)) continue;
+    visited.add(idx);
+    nextHits.push({ idx, d });
+  }
+  for (let i = nextHits.length - 1; i >= 0; i--) {
+    const { idx, d } = nextHits[i];
+    const alpha = Math.max(0.12, Math.min(0.9, baseOpacity * (1 - (d - 1) / (nextFrames + 1))));
+    targets.push({ frameIndex: idx, kind: 'next', alpha });
+  }
+
+  return targets;
+}
+
+export function tintOnionPixels(
+  src: Uint8ClampedArray,
+  tr: number,
+  tg: number,
+  tb: number
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src.length);
+  for (let i = 0; i < src.length; i += 4) {
+    if (src[i + 3] === 0) continue;
+    out[i] = Math.round(src[i] * 0.25 + tr * 0.75);
+    out[i + 1] = Math.round(src[i + 1] * 0.25 + tg * 0.75);
+    out[i + 2] = Math.round(src[i + 2] * 0.25 + tb * 0.75);
+    out[i + 3] = src[i + 3];
+  }
+  return out;
+}
+
 /**
  * Renders a pixel buffer to a crisp PNG data URL (useful for thumbnails and exports).
  */
