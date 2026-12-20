@@ -4,7 +4,8 @@ SHELL := bash
 .DEFAULT_GOAL := help
 
 .PHONY: help dev web build bundle check \
-	test test-ci test-watch test-rust coverage-rust
+	test test-ci test-watch test-rust coverage-rust \
+	mcp-install mcp-build mcp-test mcp
 
 help: ## Show this list
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -26,7 +27,7 @@ check: ## Type-check the backend (cargo check)
 	cd src-tauri && cargo check
 
 
-test: test-ci test-rust ## Run the frontend and backend tests once
+test: test-ci test-rust mcp-test ## Run the frontend, backend, and MCP server tests once
 
 test-ci: ## Frontend tests once, with coverage in coverage/spritarium/
 	npm run test:ci
@@ -39,3 +40,15 @@ test-rust: ## Backend tests (cargo test --lib)
 
 coverage-rust: ## Backend coverage (needs `cargo install cargo-llvm-cov`)
 	cd src-tauri && cargo llvm-cov --lib --summary-only
+
+mcp-install: ## Install MCP server dependencies
+	npm run mcp:install
+
+mcp-build: ## Build the standalone MCP server (mcp-server/dist/)
+	npm run mcp:build
+
+mcp-test: ## Run MCP server unit & integration tests
+	npm run mcp:test
+
+mcp: ## Start the MCP server on stdio
+	npm run mcp:start

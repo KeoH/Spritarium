@@ -328,6 +328,28 @@ export const EN_TRANSLATIONS: Record<string, string> = {
   'settings.layoutResetDone': 'Panel layout restored to defaults.',
   'settings.recoveryCleared': 'Recovery snapshot cleared.',
 
+  // Settings — AI Agent Control (MCP Bridge)
+  'settings.agentSection': 'AI Agent Control (MCP Bridge)',
+  'settings.agentSectionDesc':
+    'Expose a localhost-only JSON-RPC bridge protected by a Bearer token so external AI agents (Antigravity, Claude Code, Cursor, etc.) can control Spritarium live.',
+  'settings.agentBridgeToggle': 'Enable local agent bridge',
+  'settings.agentBridgeToggleDesc':
+    'Writes connection metadata to ~/.spritarium/bridge.json while enabled (0600 permissions).',
+  'settings.agentStatusRunning': 'Running on {url}',
+  'settings.agentStatusDisabled': 'Bridge disabled',
+  'settings.agentStatusWebMode': 'Web mode (window.__SPRITARIUM_AGENT__ active)',
+  'settings.agentDiscoveryPath': 'Discovery file',
+  'settings.agentRequestsCount': '{count} commands handled',
+  'settings.agentCopyMcpConfig': 'Copy MCP config',
+  'settings.agentRegenerateToken': 'Regenerate token',
+  'settings.agentConfigTitle': 'MCP Client Configuration',
+  'settings.agentConfigHint':
+    "Paste this into your AI client's MCP config (Antigravity, Claude Code, Cursor, Claude Desktop) while Spritarium is open.",
+  'settings.agentConfigCopied': 'MCP server configuration copied to clipboard.',
+  'settings.agentTokenRegenerated': 'New Bearer token generated and saved to bridge.json.',
+  'settings.agentBridgeEnabledMsg': 'Local AI agent bridge started.',
+  'settings.agentBridgeDisabledMsg': 'Local AI agent bridge stopped and discovery file removed.',
+
   // Shortcuts Modal
   'shortcuts.title': 'Keyboard Shortcuts',
   'shortcuts.tools': 'Tools',

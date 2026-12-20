@@ -10,7 +10,11 @@
     "test:ci": "ng test --no-watch --coverage",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "mcp:install": "npm --prefix mcp-server install",
+    "mcp:build": "npm --prefix mcp-server run build",
+    "mcp:test": "npm --prefix mcp-server test",
+    "mcp:start": "node mcp-server/dist/index.js"
   },
   "private": true,
   "packageManager": "npm@10.9.9",
