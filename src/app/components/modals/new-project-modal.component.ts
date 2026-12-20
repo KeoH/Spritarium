@@ -1,7 +1,16 @@
 import { ChangeDetectionStrategy, Component, ElementRef, inject, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { I18nService } from '../../core/i18n/i18n.service';
 import { EditorStoreService } from '../../core/services/editor-store.service';
 import { IconComponent } from '../icon/icon.component';
+
+interface SizePreset {
+  label: string;
+  hintEn: string;
+  hintEs: string;
+  w: number;
+  h: number;
+}
 
 @Component({
   selector: 'app-new-project-modal',
@@ -17,9 +26,9 @@ import { IconComponent } from '../icon/icon.component';
       (pointerup)="onBackdropPointerUp($event)"
     >
       <header class="dlg-header">
-        <h1 id="new-project-title" class="dlg-title">Nuevo proyecto de sprite</h1>
+        <h1 id="new-project-title" class="dlg-title">{{ i18n.t('modals.newProject.title') }}</h1>
         <form method="dialog">
-          <button type="submit" class="close-btn" aria-label="Cerrar">
+          <button type="submit" class="close-btn" [attr.aria-label]="i18n.t('common.close')">
             <app-icon name="close" [size]="16" />
           </button>
         </form>
@@ -27,31 +36,34 @@ import { IconComponent } from '../icon/icon.component';
 
       <div class="dlg-body">
         <label class="field">
-          <span>Nombre del asset</span>
+          <span>{{ i18n.t('modals.newProject.name') }}</span>
           <input type="text" [(ngModel)]="name" autofocus />
         </label>
 
-        <div class="presets-row">
-          @for (p of presets; track p.label) {
-            <button
-              type="button"
-              class="preset-btn"
-              [class.active]="width === p.w && height === p.h"
-              (click)="applyPreset(p.w, p.h)"
-            >
-              <span class="mono">{{ p.label }}</span>
-              <small>{{ p.hint }}</small>
-            </button>
-          }
+        <div class="presets-block">
+          <span class="presets-label">{{ i18n.t('modals.newProject.presets') }}</span>
+          <div class="presets-row">
+            @for (p of presets; track p.label) {
+              <button
+                type="button"
+                class="preset-btn"
+                [class.active]="width === p.w && height === p.h"
+                (click)="applyPreset(p.w, p.h)"
+              >
+                <span class="mono">{{ p.label }}</span>
+                <small>{{ i18n.language() === 'es' ? p.hintEs : p.hintEn }}</small>
+              </button>
+            }
+          </div>
         </div>
 
         <div class="dims-grid">
           <label class="field">
-            <span>Ancho (px)</span>
+            <span>{{ i18n.t('modals.newProject.width') }}</span>
             <input type="number" min="4" max="256" [(ngModel)]="width" />
           </label>
           <label class="field">
-            <span>Alto (px)</span>
+            <span>{{ i18n.t('modals.newProject.height') }}</span>
             <input type="number" min="4" max="256" [(ngModel)]="height" />
           </label>
         </div>
@@ -59,9 +71,11 @@ import { IconComponent } from '../icon/icon.component';
 
       <footer class="dlg-footer">
         <form method="dialog">
-          <button type="submit" class="btn-secondary">Cancelar</button>
+          <button type="submit" class="btn-secondary">{{ i18n.t('common.cancel') }}</button>
         </form>
-        <button type="button" class="btn-primary" (click)="create()">Crear lienzo</button>
+        <button type="button" class="btn-primary" (click)="create()">
+          {{ i18n.t('common.create') }}
+        </button>
       </footer>
     </dialog>
   `,
@@ -119,6 +133,17 @@ import { IconComponent } from '../icon/icon.component';
       border: 1px solid var(--border-strong);
       border-radius: var(--radius-md);
       font-size: 13px;
+    }
+
+    .presets-block {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .presets-label {
+      font-size: 12px;
+      color: var(--text-secondary);
     }
 
     .presets-row {
@@ -195,19 +220,20 @@ import { IconComponent } from '../icon/icon.component';
 })
 export class NewProjectModalComponent {
   private readonly store = inject(EditorStoreService);
+  readonly i18n = inject(I18nService);
   private readonly dialogRef = viewChild.required<ElementRef<HTMLDialogElement>>('dialogEl');
   private pressedOutside = false;
 
-  name = 'Personaje_01';
+  name = 'Sprite_01';
   width = 32;
   height = 32;
 
-  readonly presets = [
-    { label: '16×16', hint: 'Ícono/Tile', w: 16, h: 16 },
-    { label: '32×32', hint: 'Clásico', w: 32, h: 32 },
-    { label: '48×48', hint: 'RPG', w: 48, h: 48 },
-    { label: '64×64', hint: 'Detalle', w: 64, h: 64 },
-    { label: '128×128', hint: 'Boss/HD', w: 128, h: 128 },
+  readonly presets: readonly SizePreset[] = [
+    { label: '16×16', hintEn: 'Icon/Tile', hintEs: 'Ícono/Tile', w: 16, h: 16 },
+    { label: '32×32', hintEn: 'Classic', hintEs: 'Clásico', w: 32, h: 32 },
+    { label: '48×48', hintEn: 'RPG', hintEs: 'RPG', w: 48, h: 48 },
+    { label: '64×64', hintEn: 'Detailed', hintEs: 'Detalle', w: 64, h: 64 },
+    { label: '128×128', hintEn: 'Boss/HD', hintEs: 'Boss/HD', w: 128, h: 128 },
   ];
 
   open(): void {
@@ -229,13 +255,15 @@ export class NewProjectModalComponent {
   onBackdropPointerDown(e: PointerEvent): void {
     const d = this.dialogRef().nativeElement;
     const r = d.getBoundingClientRect();
-    this.pressedOutside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    this.pressedOutside =
+      e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   }
 
   onBackdropPointerUp(e: PointerEvent): void {
     const d = this.dialogRef().nativeElement;
     const r = d.getBoundingClientRect();
-    const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    const outside =
+      e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     if (this.pressedOutside && outside) {
       d.close();
     }

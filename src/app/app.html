@@ -1,19 +1,106 @@
-<div class="studio-shell">
+<div
+  class="studio-shell"
+  [class.is-resizing-col]="resizingPanel() === 'right-dock'"
+  [class.is-resizing-row]="resizingPanel() === 'timeline'"
+  [style.--right-dock-width.px]="store.rightDockWidth()"
+  [style.--timeline-height.px]="store.timelineHeight()"
+>
   <app-topbar
     (openNewProject)="openNewProject()"
+    (openProject)="requestOpenProject()"
+    (goWelcome)="requestGoWelcome()"
     (openExport)="openExport()"
     (openShortcuts)="openShortcuts()"
+    (openAbout)="openAbout()"
+    (openSettings)="openSettings()"
+    (openHelpGuide)="openHelpGuide()"
   />
 
-  <div class="studio-workspace">
-    <app-toolbar />
-    <app-canvas-viewport />
-    <app-right-dock />
-  </div>
+  @if (store.hasActiveProject()) {
+    @if (store.pendingRecovery(); as rec) {
+      <div class="recovery-banner" role="status" aria-live="polite">
+        <div class="recovery-info">
+          <app-icon name="history" [size]="15" class="recovery-icon" />
+          <span class="recovery-text">
+            {{
+              i18n.t('modals.recoveryBanner', {
+                name: rec.projectName,
+                width: rec.width,
+                height: rec.height,
+              })
+            }}
+          </span>
+          <span class="recovery-time">
+            {{ i18n.t('modals.autosavedAt', { time: formatRecoveryTime(rec.savedAt) }) }}
+          </span>
+        </div>
+        <div class="recovery-actions">
+          <button
+            type="button"
+            class="recovery-btn primary"
+            (click)="store.restoreAutosaveRecovery()"
+          >
+            {{ i18n.t('modals.restore') }}
+          </button>
+          <button
+            type="button"
+            class="recovery-btn"
+            (click)="store.dismissAutosaveRecovery()"
+          >
+            {{ i18n.t('modals.discard') }}
+          </button>
+        </div>
+      </div>
+    }
 
-  <app-timeline />
+    <div class="studio-workspace">
+      <app-toolbar />
+      <app-canvas-viewport />
+      @if (!store.rightDockCollapsed()) {
+        <div
+          class="panel-splitter vertical"
+          [class.active]="resizingPanel() === 'right-dock'"
+          role="separator"
+          aria-orientation="vertical"
+          [attr.aria-label]="i18n.t('menu.toggleRightDock')"
+          [attr.aria-valuenow]="store.rightDockWidth()"
+          aria-valuemin="240"
+          aria-valuemax="480"
+          tabindex="0"
+          (pointerdown)="startRightDockResize($event)"
+          (dblclick)="resetRightDockWidth()"
+          (keydown)="onRightDockSplitterKeyDown($event)"
+        ></div>
+        <app-right-dock />
+      }
+    </div>
+
+    @if (!store.timelineCollapsed()) {
+      <div
+        class="panel-splitter horizontal"
+        [class.active]="resizingPanel() === 'timeline'"
+        role="separator"
+        aria-orientation="horizontal"
+        [attr.aria-label]="i18n.t('menu.toggleTimeline')"
+        [attr.aria-valuenow]="store.timelineHeight()"
+        aria-valuemin="150"
+        aria-valuemax="420"
+        tabindex="0"
+        (pointerdown)="startTimelineResize($event)"
+        (dblclick)="resetTimelineHeight()"
+        (keydown)="onTimelineSplitterKeyDown($event)"
+      ></div>
+      <app-timeline />
+    }
+  } @else {
+    <app-welcome-screen (openNewProject)="openNewProject()" />
+  }
 
   <app-new-project-modal />
   <app-export-modal />
   <app-shortcuts-modal />
+  <app-about-modal />
+  <app-unsaved-changes-modal />
+  <app-settings-modal />
+  <app-help-guide-modal />
 </div>

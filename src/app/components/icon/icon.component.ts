@@ -49,7 +49,29 @@ export type IconName =
   | 'edit'
   | 'sparkles'
   | 'close'
-  | 'swap';
+  | 'swap'
+  | 'lasso'
+  | 'wand'
+  | 'dither'
+  | 'shading'
+  | 'stamp'
+  | 'collision'
+  | 'pivot'
+  | 'slice'
+  | 'tiled'
+  | 'rotate'
+  | 'folderOpen'
+  | 'link'
+  | 'unlink'
+  | 'clipMask'
+  | 'history'
+  | 'help'
+  | 'globe'
+  | 'import'
+  | 'palette'
+  | 'windowFloat'
+  | 'panelCollapse'
+  | 'reverse';
 
 @Component({
   selector: 'app-icon',
@@ -250,6 +272,120 @@ export type IconName =
         }
         @case ('swap') {
           <path d="M5 7h10l-2.5-2.5M15 13H5l2.5 2.5" />
+        }
+        @case ('lasso') {
+          <path d="M5 12.2C3.5 10.2 4 6.8 7 5.2c3-1.7 7.4-1.3 8.8 1.3 1.3 2.4-.2 5.8-3.1 7-2.5 1-5.7.5-7.7-1.3z" />
+          <circle cx="7.5" cy="14" r="1.4" />
+          <path d="M8.2 15.3c.8 1.1 2 1.7 3.3 1.7" />
+        }
+        @case ('wand') {
+          <path d="M4 16l8.5-8.5" />
+          <path d="M10.5 6.5l3 3" />
+          <path d="M14.5 3v3M13 4.5h3" />
+          <path d="M16.5 8.5v2M15.5 9.5h2" />
+          <path d="M8.5 3.5v2M7.5 4.5h2" />
+        }
+        @case ('dither') {
+          <rect x="3" y="3" width="3.5" height="3.5" fill="currentColor" stroke="none" />
+          <rect x="10" y="3" width="3.5" height="3.5" fill="currentColor" stroke="none" />
+          <rect x="6.5" y="6.5" width="3.5" height="3.5" fill="currentColor" stroke="none" />
+          <rect x="13.5" y="6.5" width="3.5" height="3.5" fill="currentColor" stroke="none" />
+          <rect x="3" y="10" width="3.5" height="3.5" fill="currentColor" stroke="none" />
+          <rect x="10" y="10" width="3.5" height="3.5" fill="currentColor" stroke="none" />
+          <rect x="6.5" y="13.5" width="3.5" height="3.5" fill="currentColor" stroke="none" />
+          <rect x="13.5" y="13.5" width="3.5" height="3.5" fill="currentColor" stroke="none" />
+        }
+        @case ('shading') {
+          <circle cx="10" cy="10" r="6.5" />
+          <path d="M10 3.5a6.5 6.5 0 0 1 0 13V3.5z" fill="currentColor" stroke="none" />
+        }
+        @case ('stamp') {
+          <path d="M8 10V7.2a2 2 0 1 1 4 0V10" />
+          <rect x="4" y="10" width="12" height="3.5" rx="1" />
+          <path d="M5 16.5h10" />
+        }
+        @case ('collision') {
+          <rect x="4" y="4" width="12" height="12" rx="1" stroke-dasharray="2.5 2" />
+          <circle cx="10" cy="10" r="2.2" />
+          <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3" />
+        }
+        @case ('pivot') {
+          <circle cx="10" cy="10" r="3.5" />
+          <circle cx="10" cy="10" r="1.1" fill="currentColor" stroke="none" />
+          <path d="M10 2.5v4M10 13.5v4M2.5 10h4M13.5 10h4" />
+        }
+        @case ('slice') {
+          <rect x="3" y="3" width="14" height="14" rx="1.2" />
+          <path d="M7 3v14M13 3v14M3 7h14M3 13h14" stroke-dasharray="2 1.5" />
+        }
+        @case ('tiled') {
+          <rect x="3" y="3" width="6" height="6" rx="0.8" />
+          <rect x="11" y="3" width="6" height="6" rx="0.8" />
+          <rect x="3" y="11" width="6" height="6" rx="0.8" />
+          <rect x="11" y="11" width="6" height="6" rx="0.8" />
+        }
+        @case ('rotate') {
+          <path d="M15.8 10a5.8 5.8 0 1 1-1.7-4.1" />
+          <path d="M16 3.5v3.2h-3.2" />
+        }
+        @case ('folderOpen') {
+          <path d="M3 6A1.5 1.5 0 0 1 4.5 4.5H8l1.4 1.6H15A1.5 1.5 0 0 1 16.5 7.6V9" />
+          <path d="M3 14.8l1.6-5.8h12.6l-1.7 5.8a1.2 1.2 0 0 1-1.2.9H4.2A1.2 1.2 0 0 1 3 14.8z" />
+        }
+        @case ('link') {
+          <path d="M8.5 11.5l3-3" />
+          <path d="M6.8 9.2L5 11a3 3 0 1 0 4.2 4.2l1.8-1.8" />
+          <path d="M13.2 10.8L15 9a3 3 0 1 0-4.2-4.2L9 6.6" />
+        }
+        @case ('unlink') {
+          <path d="M6.8 9.2L5 11a3 3 0 1 0 4.2 4.2l1.8-1.8" />
+          <path d="M13.2 10.8L15 9a3 3 0 1 0-4.2-4.2L9 6.6" />
+          <path d="M4.5 4.5l2 2M13.5 13.5l2 2" />
+        }
+        @case ('clipMask') {
+          <path d="M5 4v5.5a1.5 1.5 0 0 0 1.5 1.5H9" />
+          <path d="M7.2 8.8L9.5 11l-2.3 2.2" />
+          <rect x="11" y="6.5" width="6" height="9" rx="1" />
+        }
+        @case ('history') {
+          <path d="M4.2 10a5.8 5.8 0 1 0 1.7-4.1L4 7.8" />
+          <path d="M4 4.5v3.3h3.3" />
+          <path d="M10 7v3.2l2.2 1.4" />
+        }
+        @case ('help') {
+          <circle cx="10" cy="10" r="7" />
+          <path d="M7.8 7.8a2.2 2.2 0 1 1 3.4 1.9c-.8.5-1.2.9-1.2 1.8" />
+          <circle cx="10" cy="14.2" r="0.9" fill="currentColor" stroke="none" />
+        }
+        @case ('globe') {
+          <circle cx="10" cy="10" r="6.8" />
+          <ellipse cx="10" cy="10" rx="3.1" ry="6.8" />
+          <path d="M3.5 10h13M4.6 6.8h10.8M4.6 13.2h10.8" />
+        }
+        @case ('import') {
+          <path d="M10 3.5V12M6.8 8.8L10 12.1l3.2-3.3" />
+          <path d="M4 12.5v3a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-3" />
+        }
+        @case ('palette') {
+          <path d="M10 3.2a6.8 6.8 0 1 0 0 13.6h1.2a1.6 1.6 0 0 0 1.1-2.7 1.6 1.6 0 0 1 1.1-2.7h1.4a2 2 0 0 0 2-2A6.2 6.2 0 0 0 10 3.2z" />
+          <circle cx="7" cy="8.2" r="0.9" fill="currentColor" stroke="none" />
+          <circle cx="10" cy="6.6" r="0.9" fill="currentColor" stroke="none" />
+          <circle cx="13" cy="8.2" r="0.9" fill="currentColor" stroke="none" />
+          <circle cx="6.8" cy="11.5" r="0.9" fill="currentColor" stroke="none" />
+        }
+        @case ('windowFloat') {
+          <path d="M11 4h5v5" />
+          <path d="M10 10l6-6" />
+          <path d="M15.5 12v3a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5h3" />
+        }
+        @case ('panelCollapse') {
+          <rect x="3" y="3.5" width="14" height="13" rx="1.5" />
+          <path d="M12.5 3.5v13" />
+          <path d="M8.5 7.5L6.2 10l2.3 2.5" />
+        }
+        @case ('reverse') {
+          <path d="M4 7h11.5M12.8 4.5L15.5 7l-2.7 2.5" />
+          <path d="M16 13H4.5M7.2 10.5L4.5 13l2.7 2.5" />
         }
       }
     </svg>
