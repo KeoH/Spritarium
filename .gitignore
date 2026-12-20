@@ -8,6 +8,8 @@
 
 # Node
 /node_modules
+/mcp-server/node_modules
+/mcp-server/dist
 npm-debug.log
 yarn-error.log
 

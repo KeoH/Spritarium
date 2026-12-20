@@ -644,5 +644,222 @@ describe('FileIoService', () => {
       expect(gplText).toContain('255   0   0');
       expect(hexText).toBe('ff0000\n00ff00\n');
     });
+
+    it('exports single png, single spritesheet (with/without json), grid layout, single gif, and handles empty layer split', async () => {
+      const downloaded = spyBrowserDownloads();
+      const proj = makeRichV2Project();
+
+      // Single PNG
+      expect(
+        await service.exportAsset(proj, 0, {
+          format: 'png',
+          layout: 'horizontal',
+          scale: 2,
+          padding: 0,
+          includeJson: false,
+          tagId: null,
+        })
+      ).toBe(true);
+      expect(downloaded).toEqual(['Hero Knight_frame1.png']);
+
+      // Single spritesheet with JSON & grid layout
+      downloaded.length = 0;
+      const sheet = service.buildSpriteSheet(proj, {
+        format: 'spritesheet',
+        layout: 'grid',
+        scale: 1,
+        padding: 2,
+        includeJson: true,
+        tagId: 'tag_idle',
+      });
+      expect(sheet.canvas.width).toBe(12);
+      expect(sheet.canvas.height).toBe(12);
+
+      expect(
+        await service.exportAsset(proj, 0, {
+          format: 'spritesheet',
+          layout: 'grid',
+          scale: 1,
+          padding: 0,
+          includeJson: true,
+          tagId: null,
+        })
+      ).toBe(true);
+      expect(downloaded).toEqual(['Hero Knight_sheet.png', 'Hero Knight_sheet.json']);
+
+      // Single spritesheet without JSON
+      downloaded.length = 0;
+      expect(
+        await service.exportAsset(proj, 0, {
+          format: 'spritesheet',
+          layout: 'horizontal',
+          scale: 1,
+          padding: 0,
+          includeJson: false,
+          tagId: null,
+        })
+      ).toBe(true);
+      expect(downloaded).toEqual(['Hero Knight_sheet.png']);
+
+      // Single GIF with and without tagId
+      downloaded.length = 0;
+      expect(
+        await service.exportAsset(proj, 0, {
+          format: 'gif',
+          layout: 'horizontal',
+          scale: 1,
+          padding: 0,
+          includeJson: false,
+          tagId: 'tag_walk',
+        })
+      ).toBe(true);
+      expect(downloaded).toEqual(['Hero Knight_Walk_Run.gif']);
+
+      downloaded.length = 0;
+      expect(
+        await service.exportAsset(proj, 0, {
+          format: 'gif',
+          layout: 'horizontal',
+          scale: 1,
+          padding: 0,
+          includeJson: false,
+          tagId: null,
+        })
+      ).toBe(true);
+      expect(downloaded).toEqual(['Hero Knight.gif']);
+
+      // splitByLayer with no visible pixel layers returns false
+      proj.layers.forEach((l) => {
+        if ((l.type ?? 'pixel') === 'pixel') l.visible = false;
+      });
+      expect(
+        await service.exportAsset(proj, 0, {
+          format: 'spritesheet',
+          layout: 'horizontal',
+          scale: 1,
+          padding: 0,
+          includeJson: false,
+          tagId: null,
+          splitByLayer: true,
+        })
+      ).toBe(false);
+    });
+
+    it('handles browser saveProjectFile, openProjectFile, openProjectFromPath, pickReferenceImage, pickPaletteFile, and pickImageAndExtractPalette', async () => {
+      const downloaded = spyBrowserDownloads();
+      const proj = makeRichV2Project();
+
+      // saveProjectFile (browser)
+      expect(await service.saveProjectFile(proj)).toEqual({ saved: true });
+      expect(downloaded).toEqual(['Hero Knight.spritarium.json']);
+
+      // openProjectFromPath rejects outside Tauri
+      await expect(service.openProjectFromPath('/tmp/test.json')).rejects.toThrow();
+
+      // Helper to intercept created <input type="file">
+      const origCreate = document.createElement.bind(document);
+      let nextFile: { name: string; text?: () => Promise<string> } | null = null;
+      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+        const el = origCreate(tag);
+        if (tag === 'input') {
+          el.click = () => {
+            Object.defineProperty(el, 'files', {
+              value: nextFile ? [nextFile] : [],
+              configurable: true,
+            });
+            el.onchange?.(new Event('change'));
+          };
+        }
+        return el;
+      });
+
+      // openProjectFile: no file, invalid JSON, valid JSON
+      nextFile = null;
+      expect(await service.openProjectFile()).toBeNull();
+      nextFile = { name: 'bad.json', text: async () => '{not json' };
+      expect(await service.openProjectFile()).toBeNull();
+      nextFile = { name: 'ok.json', text: async () => service.serializeProject(proj) };
+      const opened = await service.openProjectFile();
+      expect(opened?.project.name).toBe('Hero Knight');
+
+      // pickPaletteFile: no file, valid .hex, invalid/throwing
+      nextFile = null;
+      expect(await service.pickPaletteFile()).toBeNull();
+      nextFile = { name: 'p.hex', text: async () => 'ff0000\n00ff00\n' };
+      const pal = await service.pickPaletteFile();
+      expect(pal).toEqual({ filename: 'p.hex', colors: ['#ff0000', '#00ff00'] });
+      nextFile = { name: 'err.hex', text: async () => { throw new Error('read'); } };
+      expect(await service.pickPaletteFile()).toBeNull();
+
+      // pickReferenceImage & pickImageAndExtractPalette with mocked FileReader + Image
+      const OrigFileReader = globalThis.FileReader;
+      const OrigImage = globalThis.Image;
+      let shouldImgError = false;
+      class FakeFileReader {
+        result: string | null = null;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        readAsDataURL(): void {
+          this.result = 'data:image/png;base64,AAA';
+          queueMicrotask(() => this.onload?.());
+        }
+      }
+      class FakeImage {
+        naturalWidth = 4;
+        naturalHeight = 4;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_v: string) {
+          queueMicrotask(() => {
+            if (shouldImgError) this.onerror?.();
+            else this.onload?.();
+          });
+        }
+      }
+      globalThis.FileReader = FakeFileReader as unknown as typeof FileReader;
+      globalThis.Image = FakeImage as unknown as typeof Image;
+
+      try {
+        // pickReferenceImage: empty, error, success
+        nextFile = null;
+        expect(await service.pickReferenceImage()).toBeNull();
+        nextFile = { name: 'ref.png' };
+        shouldImgError = true;
+        expect(await service.pickReferenceImage()).toBeNull();
+        shouldImgError = false;
+        const ref = await service.pickReferenceImage();
+        expect(ref).toEqual({
+          name: 'ref',
+          dataUrl: 'data:image/png;base64,AAA',
+          width: 4,
+          height: 4,
+        });
+
+        // pickImageAndExtractPalette: empty, null ctx, valid ctx, image error
+        nextFile = null;
+        expect(await service.pickImageAndExtractPalette(4)).toBeNull();
+        nextFile = { name: 'sprite.png' };
+        vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValueOnce(null);
+        expect(await service.pickImageAndExtractPalette(4)).toBeNull();
+
+        const sampleRgba = new Uint8ClampedArray([
+          255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+        ]);
+        vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+          imageSmoothingEnabled: false,
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => ({ data: sampleRgba })),
+        } as unknown as CanvasRenderingContext2D);
+        const extracted = await service.pickImageAndExtractPalette(4);
+        expect(extracted?.name).toBe('sprite');
+        expect(extracted?.colors.length).toBeGreaterThan(0);
+
+        shouldImgError = true;
+        expect(await service.pickImageAndExtractPalette(4)).toBeNull();
+      } finally {
+        globalThis.FileReader = OrigFileReader;
+        globalThis.Image = OrigImage;
+      }
+    });
   });
 });

@@ -315,4 +315,194 @@ describe('Spritarium App Shell, i18n, Modals & Shortcuts', () => {
     topbar.toggleIndexedMode();
     expect(store.project().colorMode).toBe('rgba');
   });
+
+  it('mounts App, updates document.title, guards unsaved changes, resizes via pointer, and handles all shortcuts', async () => {
+    const origImageData = globalThis.ImageData;
+    const origRO = globalThis.ResizeObserver;
+    const origShow = HTMLDialogElement.prototype.showModal;
+    const origClose = HTMLDialogElement.prototype.close;
+    const origPopShow = (HTMLElement.prototype as unknown as Record<string, unknown>)['showPopover'];
+    const origPopHide = (HTMLElement.prototype as unknown as Record<string, unknown>)['hidePopover'];
+    const origMatches = HTMLElement.prototype.matches;
+
+    class FakeImageData {
+      constructor(public data: Uint8ClampedArray, public width: number, public height: number) {}
+    }
+    class FakeResizeObserver {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+    }
+    globalThis.ImageData = FakeImageData as unknown as typeof ImageData;
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+      Object.defineProperty(this, 'open', { get: () => true, configurable: true });
+    };
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement, rv?: string) {
+      if (rv !== undefined) this.returnValue = rv;
+      this.removeAttribute('open');
+      Object.defineProperty(this, 'open', { get: () => false, configurable: true });
+      this.dispatchEvent(new Event('close'));
+    };
+    (HTMLElement.prototype as unknown as Record<string, unknown>)['showPopover'] = vi.fn();
+    (HTMLElement.prototype as unknown as Record<string, unknown>)['hidePopover'] = vi.fn();
+    (HTMLElement.prototype as unknown as Record<string, unknown>)['matches'] = function (
+      this: HTMLElement,
+      sel: string
+    ): boolean {
+      if (sel === ':popover-open') return false;
+      return origMatches.call(this, sel);
+    };
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), clearRect: vi.fn(),
+      fillRect: vi.fn(), strokeRect: vi.fn(), beginPath: vi.fn(), closePath: vi.fn(),
+      moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), fill: vi.fn(), arc: vi.fn(),
+      rect: vi.fn(), clip: vi.fn(), setLineDash: vi.fn(), fillText: vi.fn(),
+      translate: vi.fn(), scale: vi.fn(), drawImage: vi.fn(), putImageData: vi.fn(),
+      getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(4) })),
+    } as unknown as CanvasRenderingContext2D);
+    const urlSpy = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,APP');
+
+    try {
+      const fixture = TestBed.createComponent(App);
+      const app = fixture.componentInstance;
+      fixture.detectChanges();
+
+      expect(document.title).toContain('Spritarium');
+      expect(app.formatRecoveryTime(Date.now())).toBeTruthy();
+      i18n.setLanguage('es');
+      fixture.detectChanges();
+      expect(app.formatRecoveryTime(Date.now())).toBeTruthy();
+      i18n.setLanguage('en');
+
+      // openExport is no-op without active project
+      app.openExport();
+
+      // Open project and verify title updates cleanly & dirty
+      store.newProject('Shell_Hero', 16, 16);
+      fixture.detectChanges();
+      expect(document.title).toBe('Shell_Hero — Spritarium');
+
+      store.addLayer('Extra');
+      fixture.detectChanges();
+      expect(document.title).toBe('● Shell_Hero — Spritarium');
+
+      // beforeunload prevents unload when dirty
+      const unloadEv = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+      app.onBeforeUnload(unloadEv);
+      expect(unloadEv.defaultPrevented).toBe(true);
+
+      // Modal openers & unsaved guard (cancel, discard, save)
+      app.openExport();
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      (document.querySelector('dialog[open]') as HTMLDialogElement).close();
+
+      app.openShortcuts();
+      (document.querySelector('dialog[open]') as HTMLDialogElement).close();
+      app.openAbout();
+      (document.querySelector('dialog[open]') as HTMLDialogElement).close();
+      app.openSettings();
+      (document.querySelector('dialog[open]') as HTMLDialogElement).close();
+      app.openHelpGuide('getting-started');
+      (document.querySelector('dialog[open]') as HTMLDialogElement).close();
+
+      // Cancel unsaved dialog keeps project open
+      const pNew = app.openNewProject();
+      (document.querySelector('dialog[open]') as HTMLDialogElement).close('cancel');
+      await pNew;
+      expect(store.hasActiveProject()).toBe(true);
+
+      // Save choice calls saveCurrentProject
+      const saveSpy = vi.spyOn(store, 'saveCurrentProject').mockResolvedValueOnce(true);
+      const pOpen = app.requestOpenProject();
+      vi.spyOn(store, 'openProjectViaDialog').mockResolvedValueOnce(false);
+      (document.querySelector('dialog[open]') as HTMLDialogElement).close('save');
+      await pOpen;
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+
+      // Discard choice returns to welcome
+      const pWelcome = app.requestGoWelcome();
+      (document.querySelector('dialog[open]') as HTMLDialogElement).close('discard');
+      await pWelcome;
+      expect(store.hasActiveProject()).toBe(false);
+
+      // Re-open project to test pointer resizers and remaining shortcuts
+      store.newProject('Keys_Hero', 16, 16);
+      store.addFrame(false);
+      fixture.detectChanges();
+
+      // Pointer resize right dock & timeline
+      const startW = store.rightDockWidth();
+      app.startRightDockResize({ button: 2, clientX: 500, preventDefault: vi.fn() } as unknown as PointerEvent);
+      app.startRightDockResize({ button: 0, clientX: 500, preventDefault: vi.fn() } as unknown as PointerEvent);
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: 480 }));
+      window.dispatchEvent(new PointerEvent('pointerup'));
+      expect(store.rightDockWidth()).toBe(Math.min(480, startW + 20));
+
+      const startH = store.timelineHeight();
+      app.startTimelineResize({ button: 0, clientY: 500, preventDefault: vi.fn() } as unknown as PointerEvent);
+      window.dispatchEvent(new PointerEvent('pointermove', { clientY: 480 }));
+      window.dispatchEvent(new PointerEvent('pointerup'));
+      expect(store.timelineHeight()).toBe(Math.min(420, startH + 20));
+
+      // Remaining shortcuts
+      const input = document.createElement('input');
+      app.onKeyDown({ target: input, key: 'b', ctrlKey: false, metaKey: false } as unknown as KeyboardEvent);
+
+      const keys: Array<[string, Partial<KeyboardEventInit>]> = [
+        ['i', {}], ['l', {}], ['r', {}], ['o', {}], ['x', {}], [',', {}], ['.', {}],
+        ['+', {}], ['-', {}], ['0', {}], ['Enter', {}], ['Enter', {}],
+        ['z', { ctrlKey: true }], ['z', { ctrlKey: true, shiftKey: true }],
+        ['y', { ctrlKey: true }], ['c', { ctrlKey: true }], ['v', { ctrlKey: true }],
+        ['e', { ctrlKey: true }],
+      ];
+      for (const [key, init] of keys) {
+        app.onKeyDown(new KeyboardEvent('keydown', { key, cancelable: true, ...init }));
+      }
+      // Close export modal opened by Ctrl+E
+      const openDlg = document.querySelector('dialog[open]') as HTMLDialogElement | null;
+      openDlg?.close();
+
+      // Delete & Escape for selection, instance, and component edit mode
+      store.selectionRect.set({ x: 0, y: 0, w: 2, h: 2 });
+      app.onKeyDown(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(store.selectionRect()).toBeNull();
+
+      const delSelSpy = vi.spyOn(store, 'deleteSelection');
+      store.selectionRect.set({ x: 0, y: 0, w: 2, h: 2 });
+      app.onKeyDown(new KeyboardEvent('keydown', { key: 'Delete', cancelable: true }));
+      expect(delSelSpy).toHaveBeenCalledTimes(1);
+      store.clearSelection();
+
+      const comp = store.createBlankComponent('Tmp', 4, 4);
+      app.onKeyDown(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(store.editingComponentId()).toBeNull();
+
+      store.instantiateComponent(comp.id, false);
+      expect(store.selectedInstanceId()).not.toBeNull();
+      app.onKeyDown(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(store.selectedInstanceId()).toBeNull();
+
+      store.selectedInstanceId.set(store.activeFrame().instances[0].id);
+      app.onKeyDown(new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true }));
+      expect(store.activeFrame().instances).toHaveLength(0);
+
+      // Ctrl+Shift+N & Ctrl+O & ?
+      app.onKeyDown(new KeyboardEvent('keydown', { key: '?', cancelable: true }));
+      (document.querySelector('dialog[open]') as HTMLDialogElement | null)?.close();
+
+      fixture.destroy();
+    } finally {
+      globalThis.ImageData = origImageData;
+      globalThis.ResizeObserver = origRO;
+      HTMLDialogElement.prototype.showModal = origShow;
+      HTMLDialogElement.prototype.close = origClose;
+      (HTMLElement.prototype as unknown as Record<string, unknown>)['showPopover'] = origPopShow;
+      (HTMLElement.prototype as unknown as Record<string, unknown>)['hidePopover'] = origPopHide;
+      HTMLElement.prototype.matches = origMatches;
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+    }
+  });
 });

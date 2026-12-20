@@ -88,6 +88,13 @@ Spritarium combines pixel-perfect drawing tools, non-destructive layer compositi
 - **Bilingual UI (English / Español)**: English by default with instant live language switching in **Settings** (`Ctrl+,`), including a complete bilingual **10-topic Searchable User Guide** (`F1`).
 - **Native Desktop Integration (Tauri 2)**: Frameless custom titlebar, native file dialogs, direct save/save-as, recent projects tracking, and unsaved-changes close guard.
 
+### 9. AI Agent Control (Native `spritarium --mcp` + Live Bridge)
+- Connect external AI agents (Antigravity, Claude Code, Cursor, Claude Desktop, Gemini CLI) directly with the installed app — **no Node.js required**: `spritarium --mcp`.
+- An optional standalone Node.js MCP server is also included in `mcp-server/`.
+- Secured localhost-only JSON-RPC bridge (`127.0.0.1`) with automatic Bearer token auth (`~/.spritarium/bridge.json`, `0600`), live on/off toggle, and auto-detected config preview/copy in **Settings (`Ctrl+,`)**.
+- **26 hybrid MCP tools** covering every studio capability, atomic `batch` undo, direct-to-disk exports, and native PNG `image/png` visual feedback via `spritarium_render_preview`.
+- See [docs/ai-agent-mcp.md](docs/ai-agent-mcp.md) for setup instructions and full tool documentation.
+
 ---
 
 ## Keyboard Shortcuts

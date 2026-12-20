@@ -23,6 +23,9 @@ import { ToolbarComponent } from './components/toolbar/toolbar.component';
 import { TopbarComponent } from './components/topbar/topbar.component';
 import { WelcomeScreenComponent } from './components/welcome-screen/welcome-screen.component';
 import { I18nService } from './core/i18n/i18n.service';
+import { AgentBridgeService } from './core/agent/agent-bridge.service';
+import { AgentControllerService } from './core/agent/agent-controller.service';
+import { AgentModalName } from './core/agent/agent-protocol';
 import { EditorStoreService } from './core/services/editor-store.service';
 
 const RIGHT_DOCK_MIN = 240;
@@ -63,6 +66,8 @@ function isTauriRuntime(): boolean {
 export class App {
   readonly store = inject(EditorStoreService);
   readonly i18n = inject(I18nService);
+  private readonly agentController = inject(AgentControllerService);
+  private readonly agentBridge = inject(AgentBridgeService);
   private readonly destroyRef = inject(DestroyRef);
 
   private readonly newModal = viewChild.required(NewProjectModalComponent);
@@ -97,6 +102,41 @@ export class App {
     if (isTauriRuntime()) {
       void this.registerTauriCloseGuard();
     }
+
+    // Touch bridge service & register UI modal callbacks for AI agent control
+    this.agentBridge.init();
+    this.agentController.registerUiActions({
+      openModal: (modal: AgentModalName, sectionId?: string) => {
+        switch (modal) {
+          case 'new-project':
+            this.newModal().open();
+            break;
+          case 'export':
+            this.openExport();
+            break;
+          case 'shortcuts':
+            this.openShortcuts();
+            break;
+          case 'about':
+            this.openAbout();
+            break;
+          case 'settings':
+            this.openSettings();
+            break;
+          case 'help':
+            this.openHelpGuide(sectionId);
+            break;
+        }
+      },
+      closeModals: () => {
+        if (typeof document === 'undefined') return;
+        document.querySelectorAll('dialog[open]').forEach((el) => {
+          if (el instanceof HTMLDialogElement) {
+            el.close();
+          }
+        });
+      },
+    });
   }
 
   private async registerTauriCloseGuard(): Promise<void> {

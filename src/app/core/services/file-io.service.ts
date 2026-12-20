@@ -137,6 +137,38 @@ function joinExportPath(dir: string, filename: string): string {
   return `${dir.replace(/[\\/]+$/, '')}/${filename}`;
 }
 
+function guessImageMimeFromPath(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  return 'image/png';
+}
+
+export interface RenderPngOptions {
+  scale?: number;
+  onlyLayerId?: string;
+  background?: 'transparent' | 'checker' | string;
+  includeGrid?: boolean;
+  includeMetadata?: boolean;
+}
+
+export interface RenderPngResult {
+  base64: string;
+  width: number;
+  height: number;
+}
+
+export interface ExportToDiskTarget {
+  outputPath?: string;
+  outputDir?: string;
+}
+
+export interface ExportToDiskResult {
+  files: string[];
+  metadata?: object;
+}
+
 @Injectable({ providedIn: 'root' })
 export class FileIoService {
   serializeProject(proj: SpriteProject): string {
@@ -413,6 +445,497 @@ export class FileIoService {
     const { invoke } = await import('@tauri-apps/api/core');
     const content = await invoke<string>('read_project_file', { path: filePath });
     return this.deserializeProject(content);
+  }
+
+  async saveProjectToPath(proj: SpriteProject, filePath: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      throw new Error('Direct disk save is only available in the desktop app.');
+    }
+    const json = this.serializeProject(proj);
+    await this.writeTextFileDirect(filePath, json);
+  }
+
+  async readTextFileDirect(filePath: string): Promise<string> {
+    if (!isTauriRuntime()) {
+      throw new Error('Direct disk read is only available in the desktop app.');
+    }
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<string>('read_project_file', { path: filePath });
+  }
+
+  async writeTextFileDirect(filePath: string, content: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      throw new Error('Direct disk write is only available in the desktop app.');
+    }
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('write_text_file_direct', { path: filePath, content });
+  }
+
+  async readBinaryFileB64(filePath: string): Promise<string> {
+    if (!isTauriRuntime()) {
+      throw new Error('Direct binary disk read is only available in the desktop app.');
+    }
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<string>('read_binary_file_b64', { path: filePath });
+  }
+
+  async writeBinaryFileDirect(filePath: string, bytes: Uint8Array): Promise<void> {
+    if (!isTauriRuntime()) {
+      throw new Error('Direct binary disk write is only available in the desktop app.');
+    }
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('write_binary_file_b64', {
+      path: filePath,
+      dataB64: uint8ToBase64(bytes),
+    });
+  }
+
+  async exportPaletteToPath(
+    name: string,
+    colors: string[],
+    format: 'gpl' | 'hex',
+    filePath: string
+  ): Promise<void> {
+    const content =
+      format === 'gpl' ? exportGplPalette(name, colors) : exportHexPalette(colors);
+    await this.writeTextFileDirect(filePath, content);
+  }
+
+  async decodeImageDataUrlToRgba(
+    dataUrl: string
+  ): Promise<{ width: number; height: number; pixels: Uint8ClampedArray }> {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const w = Math.max(1, img.naturalWidth);
+        const h = Math.max(1, img.naturalHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Could not acquire 2D context for image decode.'));
+          return;
+        }
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h);
+        resolve({ width: w, height: h, pixels: new Uint8ClampedArray(data.data) });
+      };
+      img.onerror = () => reject(new Error('Failed to decode image data URL.'));
+      img.src = dataUrl;
+    });
+  }
+
+  async readImageFromPath(
+    filePath: string
+  ): Promise<{ name: string; width: number; height: number; pixels: Uint8ClampedArray; dataUrl: string }> {
+    const b64 = await this.readBinaryFileB64(filePath);
+    const mime = guessImageMimeFromPath(filePath);
+    const dataUrl = `data:${mime};base64,${b64}`;
+    const decoded = await this.decodeImageDataUrlToRgba(dataUrl);
+    const baseName = (filePath.split(/[\\/]/).pop() ?? filePath).replace(/\.[^.]+$/, '');
+    return {
+      name: baseName || 'image',
+      width: decoded.width,
+      height: decoded.height,
+      pixels: decoded.pixels,
+      dataUrl,
+    };
+  }
+
+  async renderBufferToPngBase64(
+    buf: Uint8ClampedArray,
+    width: number,
+    height: number,
+    options?: RenderPngOptions
+  ): Promise<RenderPngResult> {
+    const scale = Math.max(1, Math.min(32, Math.round(options?.scale ?? 1)));
+    const outW = Math.max(1, width * scale);
+    const outH = Math.max(1, height * scale);
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    const outCtx = outCanvas.getContext('2d');
+
+    if (outCtx) {
+      outCtx.imageSmoothingEnabled = false;
+      const bg = options?.background ?? 'transparent';
+      if (bg === 'checker') {
+        const tile = Math.max(4, Math.min(16, scale));
+        for (let y = 0; y < outH; y += tile) {
+          for (let x = 0; x < outW; x += tile) {
+            const even = (Math.floor(x / tile) + Math.floor(y / tile)) % 2 === 0;
+            outCtx.fillStyle = even ? '#262b38' : '#1b1f2a';
+            outCtx.fillRect(x, y, tile, tile);
+          }
+        }
+      } else if (bg && bg !== 'transparent') {
+        outCtx.fillStyle = bg;
+        outCtx.fillRect(0, 0, outW, outH);
+      }
+
+      const srcCanvas = document.createElement('canvas');
+      srcCanvas.width = width;
+      srcCanvas.height = height;
+      const srcCtx = srcCanvas.getContext('2d');
+      if (srcCtx && typeof ImageData !== 'undefined') {
+        srcCtx.putImageData(
+          new ImageData(new Uint8ClampedArray(buf), width, height),
+          0,
+          0
+        );
+        outCtx.drawImage(srcCanvas, 0, 0, outW, outH);
+      }
+
+      if (options?.includeGrid && scale >= 4) {
+        outCtx.strokeStyle = 'rgba(255,255,255,0.14)';
+        outCtx.lineWidth = 1;
+        outCtx.beginPath();
+        for (let x = 1; x < width; x++) {
+          const px = x * scale + 0.5;
+          outCtx.moveTo(px, 0);
+          outCtx.lineTo(px, outH);
+        }
+        for (let y = 1; y < height; y++) {
+          const py = y * scale + 0.5;
+          outCtx.moveTo(0, py);
+          outCtx.lineTo(outW, py);
+        }
+        outCtx.stroke();
+      }
+    }
+
+    const dataUrl = outCanvas.toDataURL('image/png');
+    const commaIdx = dataUrl.indexOf(',');
+    const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+    return { base64, width: outW, height: outH };
+  }
+
+  async renderFrameToPngBase64(
+    proj: SpriteProject,
+    frameIndex: number,
+    options?: RenderPngOptions
+  ): Promise<RenderPngResult> {
+    const safeIdx = Math.max(0, Math.min(frameIndex, proj.frames.length - 1));
+    const frame = proj.frames[safeIdx];
+    const composed = compositeFrameAdvanced(
+      frame,
+      proj.layers,
+      proj.components,
+      proj.width,
+      proj.height,
+      { frameIndex: safeIdx, onlyLayerId: options?.onlyLayerId }
+    );
+
+    const scale = Math.max(1, Math.min(32, Math.round(options?.scale ?? 1)));
+    const outW = Math.max(1, proj.width * scale);
+    const outH = Math.max(1, proj.height * scale);
+
+    if (!options?.includeMetadata) {
+      return this.renderBufferToPngBase64(composed, proj.width, proj.height, options);
+    }
+
+    const rendered = await this.renderBufferToPngBase64(
+      composed,
+      proj.width,
+      proj.height,
+      options
+    );
+    const overlayCanvas = document.createElement('canvas');
+    overlayCanvas.width = outW;
+    overlayCanvas.height = outH;
+    const ctx = overlayCanvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = false;
+      const baseCanvas = document.createElement('canvas');
+      baseCanvas.width = proj.width;
+      baseCanvas.height = proj.height;
+      const bCtx = baseCanvas.getContext('2d');
+      const bg = options.background ?? 'transparent';
+      if (bg === 'checker') {
+        const tile = Math.max(4, Math.min(16, scale));
+        for (let y = 0; y < outH; y += tile) {
+          for (let x = 0; x < outW; x += tile) {
+            const even = (Math.floor(x / tile) + Math.floor(y / tile)) % 2 === 0;
+            ctx.fillStyle = even ? '#262b38' : '#1b1f2a';
+            ctx.fillRect(x, y, tile, tile);
+          }
+        }
+      } else if (bg && bg !== 'transparent') {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, outW, outH);
+      }
+      if (bCtx && typeof ImageData !== 'undefined') {
+        bCtx.putImageData(
+          new ImageData(new Uint8ClampedArray(composed), proj.width, proj.height),
+          0,
+          0
+        );
+        ctx.drawImage(baseCanvas, 0, 0, outW, outH);
+      }
+      if (options.includeGrid && scale >= 4) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 1; x < proj.width; x++) {
+          ctx.moveTo(x * scale + 0.5, 0);
+          ctx.lineTo(x * scale + 0.5, outH);
+        }
+        for (let y = 1; y < proj.height; y++) {
+          ctx.moveTo(0, y * scale + 0.5);
+          ctx.lineTo(outW, y * scale + 0.5);
+        }
+        ctx.stroke();
+      }
+      for (const sl of proj.slices ?? []) {
+        ctx.strokeStyle = '#a78bfa';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(sl.x * scale, sl.y * scale, sl.w * scale, sl.h * scale);
+      }
+      for (const hb of frame.hurtboxes ?? []) {
+        ctx.fillStyle = 'rgba(56,217,169,0.2)';
+        ctx.strokeStyle = hb.color ?? '#38d9a9';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(hb.x * scale, hb.y * scale, hb.w * scale, hb.h * scale);
+        ctx.strokeRect(hb.x * scale, hb.y * scale, hb.w * scale, hb.h * scale);
+      }
+      for (const hb of frame.hitboxes ?? []) {
+        ctx.fillStyle = 'rgba(255,92,124,0.24)';
+        ctx.strokeStyle = hb.color ?? '#ff5c7c';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(hb.x * scale, hb.y * scale, hb.w * scale, hb.h * scale);
+        ctx.strokeRect(hb.x * scale, hb.y * scale, hb.w * scale, hb.h * scale);
+      }
+      for (const sock of frame.sockets ?? []) {
+        const cx = (sock.x + 0.5) * scale;
+        const cy = (sock.y + 0.5) * scale;
+        const r = Math.max(4, Math.min(8, scale * 0.45));
+        ctx.strokeStyle = sock.color ?? '#ffd166';
+        ctx.fillStyle = 'rgba(255,209,102,0.35)';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - r);
+        ctx.lineTo(cx + r, cy);
+        ctx.lineTo(cx, cy + r);
+        ctx.lineTo(cx - r, cy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      if (proj.pivot) {
+        const px = (proj.pivot.x + 0.5) * scale;
+        const py = (proj.pivot.y + 0.5) * scale;
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, 5, 0, Math.PI * 2);
+        ctx.moveTo(px - 10, py);
+        ctx.lineTo(px + 10, py);
+        ctx.moveTo(px, py - 10);
+        ctx.lineTo(px, py + 10);
+        ctx.stroke();
+      }
+      const url = overlayCanvas.toDataURL('image/png');
+      const comma = url.indexOf(',');
+      return { base64: comma >= 0 ? url.slice(comma + 1) : '', width: outW, height: outH };
+    }
+    return rendered;
+  }
+
+  async renderSpriteSheetToPngBase64(
+    proj: SpriteProject,
+    options: ExportOptions
+  ): Promise<{ base64: string; width: number; height: number; metadata: object }> {
+    const { canvas, metadata } = this.buildSpriteSheet(proj, options);
+    const dataUrl = canvas.toDataURL('image/png');
+    const commaIdx = dataUrl.indexOf(',');
+    return {
+      base64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '',
+      width: canvas.width,
+      height: canvas.height,
+      metadata,
+    };
+  }
+
+  async exportAssetToDisk(
+    proj: SpriteProject,
+    activeFrameIndex: number,
+    options: ExportOptions,
+    target: ExportToDiskTarget
+  ): Promise<ExportToDiskResult> {
+    if (!target.outputPath && !target.outputDir) {
+      throw new Error('Provide either outputPath or outputDir for disk export.');
+    }
+
+    const writtenFiles: string[] = [];
+    const safeProject = sanitizeName(proj.name);
+
+    const resolveSinglePath = (defaultFilename: string, ext: string): string => {
+      if (target.outputPath) {
+        return target.outputPath.toLowerCase().endsWith(`.${ext}`)
+          ? target.outputPath
+          : `${target.outputPath}.${ext}`;
+      }
+      return joinExportPath(target.outputDir!, defaultFilename);
+    };
+
+    if (options.format === 'png') {
+      const pngBytes = await this.renderFrameToPngBytes(proj, activeFrameIndex, options.scale);
+      const outPath = resolveSinglePath(`${safeProject}_frame${activeFrameIndex + 1}.png`, 'png');
+      await this.writeBinaryFileDirect(outPath, pngBytes);
+      return { files: [outPath] };
+    }
+
+    const doSplitByTag =
+      Boolean(options.splitByTag) &&
+      proj.tags.length > 0 &&
+      (options.format === 'spritesheet' ||
+        options.format === 'gif' ||
+        options.format === 'png-sequence');
+
+    const doSplitByLayer =
+      Boolean(options.splitByLayer) &&
+      (options.format === 'spritesheet' || options.format === 'png-sequence');
+
+    const isMultiFile =
+      options.format === 'png-sequence' || doSplitByTag || doSplitByLayer;
+
+    if (!isMultiFile) {
+      if (options.format === 'spritesheet') {
+        const baseName = `${safeProject}_sheet`;
+        const pngPath = resolveSinglePath(`${baseName}.png`, 'png');
+        const pngFileName = pngPath.split(/[\\/]/).pop() ?? `${baseName}.png`;
+        const { canvas, metadata } = this.buildSpriteSheet(proj, options, {
+          imageName: pngFileName,
+        });
+        const pngBytes = await this.canvasToPngBytes(canvas);
+        await this.writeBinaryFileDirect(pngPath, pngBytes);
+        writtenFiles.push(pngPath);
+        if (options.includeJson) {
+          const jsonPath = pngPath.replace(/\.png$/i, '.json');
+          await this.writeTextFileDirect(jsonPath, JSON.stringify(metadata, null, 2));
+          writtenFiles.push(jsonPath);
+        }
+        return { files: writtenFiles, metadata };
+      }
+
+      const tag = options.tagId ? proj.tags.find((t) => t.id === options.tagId) : null;
+      const frameIndices = this.getRangeIndices(
+        tag ? tag.fromFrame : 0,
+        tag ? Math.min(tag.toFrame, proj.frames.length - 1) : proj.frames.length - 1
+      );
+      const gifBytes = this.encodeGifForFrames(proj, frameIndices, options.scale);
+      const suffix = tag ? `_${sanitizeName(tag.name)}` : '';
+      const outPath = resolveSinglePath(`${safeProject}${suffix}.gif`, 'gif');
+      await this.writeBinaryFileDirect(outPath, gifBytes);
+      return { files: [outPath] };
+    }
+
+    const outputDir = target.outputDir;
+    if (!outputDir) {
+      throw new Error('Multi-file exports (png-sequence, splitByTag, splitByLayer) require outputDir.');
+    }
+
+    const tagSlices: Array<{ suffix: string; frameIndices: number[] }> = doSplitByTag
+      ? proj.tags.map((t) => ({
+          suffix: `_${sanitizeName(t.name)}`,
+          frameIndices: this.getRangeIndices(
+            t.fromFrame,
+            Math.min(t.toFrame, proj.frames.length - 1)
+          ),
+        }))
+      : (() => {
+          const tag = options.tagId ? proj.tags.find((t) => t.id === options.tagId) : null;
+          return [
+            {
+              suffix: tag ? `_${sanitizeName(tag.name)}` : '',
+              frameIndices: this.getRangeIndices(
+                tag ? tag.fromFrame : 0,
+                tag ? Math.min(tag.toFrame, proj.frames.length - 1) : proj.frames.length - 1
+              ),
+            },
+          ];
+        })();
+
+    const isLayerEffectivelyVisible = (layer: Layer): boolean => {
+      if (!layer.visible) return false;
+      const seen = new Set<string>([layer.id]);
+      let parentId = layer.parentId;
+      while (parentId) {
+        if (seen.has(parentId)) break;
+        seen.add(parentId);
+        const parent = proj.layers.find((candidate) => candidate.id === parentId);
+        if (!parent) break;
+        if (!parent.visible) return false;
+        parentId = parent.parentId;
+      }
+      return true;
+    };
+
+    const layerSlices: Array<{ suffix: string; onlyLayerId?: string }> = doSplitByLayer
+      ? proj.layers
+          .filter((l) => isLayerEffectivelyVisible(l) && (l.type ?? 'pixel') === 'pixel')
+          .map((l) => ({
+            suffix: `_${sanitizeName(l.name)}`,
+            onlyLayerId: l.id,
+          }))
+      : [{ suffix: '', onlyLayerId: undefined }];
+
+    if (layerSlices.length === 0) {
+      throw new Error('No visible pixel layers to export.');
+    }
+
+    let lastMeta: object | undefined;
+    for (const tagSlice of tagSlices) {
+      if (tagSlice.frameIndices.length === 0) continue;
+      for (const layerSlice of layerSlices) {
+        const stem = `${safeProject}${tagSlice.suffix}${layerSlice.suffix}`;
+        if (options.format === 'spritesheet') {
+          const pngName = `${stem}_sheet.png`;
+          const { canvas, metadata } = this.buildSpriteSheet(proj, options, {
+            frameIndices: tagSlice.frameIndices,
+            onlyLayerId: layerSlice.onlyLayerId,
+            imageName: pngName,
+          });
+          lastMeta = metadata;
+          const pngPath = joinExportPath(outputDir, pngName);
+          const pngBytes = await this.canvasToPngBytes(canvas);
+          await this.writeBinaryFileDirect(pngPath, pngBytes);
+          writtenFiles.push(pngPath);
+          if (options.includeJson) {
+            const jsonPath = joinExportPath(outputDir, `${stem}_sheet.json`);
+            await this.writeTextFileDirect(jsonPath, JSON.stringify(metadata, null, 2));
+            writtenFiles.push(jsonPath);
+          }
+        } else if (options.format === 'gif') {
+          const gifPath = joinExportPath(outputDir, `${stem}.gif`);
+          const gifBytes = this.encodeGifForFrames(
+            proj,
+            tagSlice.frameIndices,
+            options.scale,
+            layerSlice.onlyLayerId
+          );
+          await this.writeBinaryFileDirect(gifPath, gifBytes);
+          writtenFiles.push(gifPath);
+        } else if (options.format === 'png-sequence') {
+          for (let i = 0; i < tagSlice.frameIndices.length; i++) {
+            const fIdx = tagSlice.frameIndices[i];
+            const num = String(i + 1).padStart(3, '0');
+            const pngPath = joinExportPath(outputDir, `${stem}_${num}.png`);
+            const pngBytes = await this.renderFrameToPngBytes(
+              proj,
+              fIdx,
+              options.scale,
+              layerSlice.onlyLayerId
+            );
+            await this.writeBinaryFileDirect(pngPath, pngBytes);
+            writtenFiles.push(pngPath);
+          }
+        }
+      }
+    }
+
+    return { files: writtenFiles, metadata: lastMeta };
   }
 
   async pickReferenceImage(): Promise<{ name: string; dataUrl: string; width: number; height: number } | null> {

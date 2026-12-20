@@ -133,4 +133,120 @@ describe('RecentProjectsService, Welcome Flow & Unsaved Changes', () => {
     expect(store.project().name).toBe('Heroe_Slime');
     expect(recents.entries().length).toBe(0);
   });
+
+  it('persists, loads, and deletes snapshots in IndexedDB, handles errors, trims to 25, and parses localStorage safely', async () => {
+    const stores = new Map<string, Map<string, unknown>>();
+    const origIdb = globalThis.indexedDB;
+    const mockIdb = {
+      open: () => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          const db = {
+            objectStoreNames: { contains: (n: string) => stores.has(n) },
+            createObjectStore: (n: string) => {
+              if (!stores.has(n)) stores.set(n, new Map());
+            },
+            transaction: (n: string) => {
+              if (!stores.has(n)) stores.set(n, new Map());
+              const map = stores.get(n)!;
+              const tx: Record<string, unknown> = {};
+              const done = () => queueMicrotask(() => (tx['oncomplete'] as (() => void) | undefined)?.());
+              tx['objectStore'] = () => ({
+                put: (v: unknown, k: string) => {
+                  map.set(k, v);
+                  done();
+                },
+                get: (k: string) => {
+                  const r: Record<string, unknown> = {};
+                  queueMicrotask(() => {
+                    r['result'] = map.get(k);
+                    (r['onsuccess'] as (() => void) | undefined)?.();
+                  });
+                  return r;
+                },
+                delete: (k: string) => {
+                  map.delete(k);
+                  done();
+                },
+              });
+              return tx;
+            },
+          };
+          req['result'] = db;
+          (req['onupgradeneeded'] as (() => void) | undefined)?.();
+          (req['onsuccess'] as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+    };
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: mockIdb,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      // Malformed / non-array localStorage ignored safely
+      localStorage.setItem('spritarium.recent_projects.v1', '{bad');
+      TestBed.resetTestingModule();
+      expect(TestBed.inject(RecentProjectsService).entries()).toEqual([]);
+
+      localStorage.setItem('spritarium.recent_projects.v1', JSON.stringify({ not: 'array' }));
+      TestBed.resetTestingModule();
+      expect(TestBed.inject(RecentProjectsService).entries()).toEqual([]);
+
+      localStorage.setItem(
+        'spritarium.recent_projects.v1',
+        JSON.stringify([
+          { bad: true },
+          {
+            key: 'local:p1',
+            projectId: 'p1',
+            name: 'Partial',
+            width: 16,
+            height: 16,
+            lastOpenedAt: 100,
+          },
+        ])
+      );
+      TestBed.resetTestingModule();
+      const recents = TestBed.inject(RecentProjectsService);
+      expect(recents.entries()).toHaveLength(1);
+      expect(recents.entries()[0].frameCount).toBe(1);
+      expect(recents.hasEntry('p1')).toBe(true);
+      expect(recents.hasEntry('missing')).toBe(false);
+      expect(recents.formatDirectory(undefined)).toBe('');
+      expect(recents.formatDirectory('/home/keoh/a/b.json')).toBe('~/a');
+      expect(formatRecentDirectory('justfile.json')).toBe('');
+      expect(formatRecentDirectory('/b.json')).toBe('/');
+
+      // updateTrackedSnapshot skips untracked project and updates tracked one
+      const untracked = createBlankProject('Untracked', 8, 8);
+      await recents.updateTrackedSnapshot(untracked, null);
+      expect(recents.hasEntry(untracked.id)).toBe(false);
+
+      const tracked = createBlankProject('Tracked', 16, 16);
+      await recents.recordProject(tracked, null);
+      expect(await recents.loadSnapshot(`local:${tracked.id}`)).toContain('Tracked');
+      expect(await recents.loadSnapshot('local:nonexistent')).toBeNull();
+      tracked.name = 'Tracked_V2';
+      await recents.updateTrackedSnapshot(tracked, null);
+      expect(recents.entries()[0].name).toBe('Tracked_V2');
+
+      // Exceed MAX_RECENT_PROJECTS (25) to verify trimming
+      for (let i = 0; i < 27; i++) {
+        await recents.recordProject(createBlankProject(`P_${i}`, 8, 8), `/tmp/p_${i}.json`);
+      }
+      expect(recents.entries()).toHaveLength(25);
+
+      recents.clearAll();
+      expect(recents.entries()).toHaveLength(0);
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: origIdb,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
 });
