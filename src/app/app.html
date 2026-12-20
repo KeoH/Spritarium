@@ -1,0 +1,19 @@
+<div class="studio-shell">
+  <app-topbar
+    (openNewProject)="openNewProject()"
+    (openExport)="openExport()"
+    (openShortcuts)="openShortcuts()"
+  />
+
+  <div class="studio-workspace">
+    <app-toolbar />
+    <app-canvas-viewport />
+    <app-right-dock />
+  </div>
+
+  <app-timeline />
+
+  <app-new-project-modal />
+  <app-export-modal />
+  <app-shortcuts-modal />
+</div>
