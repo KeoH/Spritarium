@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/KeoH/Spritarium/compare/v0.2.0...v0.3.0) (2026-12-21)
+
+
+### Features
+
+* new animations and app bar refactor ([93b8d25](https://github.com/KeoH/Spritarium/commit/93b8d255c32af864d15e15dffb6f3fb20977fb28))
+* new animations and app bar refactor ([6a3d840](https://github.com/KeoH/Spritarium/commit/6a3d840be03c8136ddc2aa232ee92d6b645d1ab3))
+
 ## [0.2.0](https://github.com/KeoH/Spritarium/compare/v0.1.0...v0.2.0) (2026-12-20)
 
 
