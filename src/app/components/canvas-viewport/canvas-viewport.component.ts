@@ -257,7 +257,7 @@ import { IconComponent } from '../icon/icon.component';
           </span>
         }
         @if (store.onionSkin().enabled && !store.editingComponent()) {
-          @if (store.project().frames.length < 2) {
+          @if (store.activeFrames().length < 2) {
             <span class="hud-chip warn">
               {{ i18n.t('timeline.onionSkin') }} (2+ {{ i18n.t('timeline.frames') }})
             </span>
@@ -315,9 +315,9 @@ import { IconComponent } from '../icon/icon.component';
             ></canvas>
           </div>
           <footer class="preview-footer mono">
-            <span>F{{ store.activeFrameIndex() + 1 }}/{{ store.project().frames.length }}</span>
-            @if (store.activeTag(); as tag) {
-              <span class="tag-dot" [style.color]="tag.color">● {{ tag.name }}</span>
+            <span>F{{ store.activeFrameIndex() + 1 }}/{{ store.activeFrames().length }}</span>
+            @if (store.activeAnimation(); as anim) {
+              <span class="tag-dot" [style.color]="anim.color">● {{ anim.name }}</span>
             }
           </footer>
         </section>
@@ -837,6 +837,7 @@ export class CanvasViewportComponent implements AfterViewInit {
     // Re-render whenever any visual store signal changes
     effect(() => {
       this.store.revision();
+      this.store.activeAnimationId();
       this.store.activeFrameIndex();
       this.store.activeLayerId();
       this.store.editingComponentId();
@@ -2481,7 +2482,7 @@ export class CanvasViewportComponent implements AfterViewInit {
 
     const targets = getOnionSkinTargets(
       currIdx,
-      proj.frames.length,
+      this.store.activeFrames().length,
       cfg.prevFrames,
       cfg.nextFrames,
       cfg.opacity,

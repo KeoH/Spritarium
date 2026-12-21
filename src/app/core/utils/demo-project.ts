@@ -328,10 +328,21 @@ export function createStarterProject(): SpriteProject {
     width,
     height,
     layers: [layerShadow, layerBody, layerGear],
-    frames,
-    tags: [
-      { id: createId('tag'), name: 'Idle', color: '#38d9a9', fromFrame: 0, toFrame: 3 },
-      { id: createId('tag'), name: 'Salto', color: '#ffb347', fromFrame: 4, toFrame: 7 },
+    animations: [
+      {
+        id: createId('anim'),
+        name: 'Idle',
+        color: '#38d9a9',
+        playbackMode: 'forward',
+        frames: frames.slice(0, 4),
+      },
+      {
+        id: createId('anim'),
+        name: 'Salto',
+        color: '#ffb347',
+        playbackMode: 'forward',
+        frames: frames.slice(4, 8),
+      },
     ],
     components: [compSword, compStar],
     references: [],
@@ -375,8 +386,15 @@ export function createBlankProject(name: string, width: number, height: number):
     width,
     height,
     layers: [baseLayer],
-    frames: [frame],
-    tags: [],
+    animations: [
+      {
+        id: createId('anim'),
+        name: 'Idle',
+        color: '#38d9a9',
+        playbackMode: 'forward',
+        frames: [frame],
+      },
+    ],
     components: [],
     references: [],
     palette: [...PALETTE_PRESETS[0].colors],

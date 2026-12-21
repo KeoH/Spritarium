@@ -1,10 +1,14 @@
 import { Injectable } from '@angular/core';
 import {
+  ANIMATION_COLOR_PALETTE,
+  AnimationClip,
+  AnimationTag,
   BlendMode,
   ColorMode,
   ComponentFrame,
   ComponentInstance,
   ComponentMaster,
+  createId,
   ExportOptions,
   Frame,
   Layer,
@@ -12,6 +16,7 @@ import {
   MetadataBox,
   MetadataSocket,
   NineSlice,
+  PlaybackMode,
   Point,
   SpriteProject,
   TiledMode,
@@ -35,8 +40,25 @@ export interface OpenedProjectResult {
   filePath?: string;
 }
 
+export interface ExportFrameEntry {
+  frame: Frame;
+  animation: AnimationClip;
+  localIndex: number;
+  globalIndex: number;
+}
+
+export interface ExportFrameTag {
+  name: string;
+  from: number;
+  to: number;
+  direction: PlaybackMode;
+  color: string;
+}
+
 export interface BuildSpriteSheetOverride {
-  frameIndices?: number[];
+  entries?: ExportFrameEntry[];
+  frameTags?: ExportFrameTag[];
+  animationId?: string | null;
   onlyLayerId?: string;
   imageName?: string;
 }
@@ -70,15 +92,26 @@ interface SerializedFrame {
   sockets?: MetadataSocket[];
 }
 
+interface SerializedAnimationClip {
+  id: string;
+  name: string;
+  color: string;
+  playbackMode?: PlaybackMode;
+  frames: SerializedFrame[];
+}
+
 interface SerializedProjectPayload {
   format: 'spritarium-project';
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   id: string;
   name: string;
   width: number;
   height: number;
   layers: Layer[];
-  tags: SpriteProject['tags'];
+  animations?: SerializedAnimationClip[];
+  /** Legacy v1/v2 fields (migrated on load) */
+  tags?: AnimationTag[];
+  frames?: SerializedFrame[];
   references: SpriteProject['references'];
   palette: string[];
   colorMode?: ColorMode;
@@ -86,7 +119,6 @@ interface SerializedProjectPayload {
   pivot?: Point | null;
   slices?: NineSlice[];
   components: SerializedComponent[];
-  frames: SerializedFrame[];
 }
 
 function uint8ToBase64(bytes: Uint8Array | Uint8ClampedArray): string {
@@ -169,12 +201,114 @@ export interface ExportToDiskResult {
   metadata?: object;
 }
 
+function serializeFrame(f: Frame): SerializedFrame {
+  const celsB64: Record<string, string> = {};
+  for (const [lid, buf] of Object.entries(f.cels)) {
+    celsB64[lid] = uint8ToBase64(buf);
+  }
+  const serializedFrame: SerializedFrame = {
+    id: f.id,
+    durationMs: f.durationMs,
+    instances: f.instances.map((inst) => ({
+      id: inst.id,
+      componentId: inst.componentId,
+      layerId: inst.layerId,
+      x: inst.x,
+      y: inst.y,
+      flipX: inst.flipX,
+      flipY: inst.flipY,
+      opacity: inst.opacity,
+      ...(inst.frameOffset !== undefined ? { frameOffset: inst.frameOffset } : {}),
+      ...(inst.animated !== undefined ? { animated: inst.animated } : {}),
+    })),
+    celsB64,
+    hitboxes: (f.hitboxes ?? []).map((b) => ({ ...b })),
+    hurtboxes: (f.hurtboxes ?? []).map((b) => ({ ...b })),
+    sockets: (f.sockets ?? []).map((s) => ({ ...s })),
+  };
+  if (f.celLinks && Object.keys(f.celLinks).length > 0) {
+    serializedFrame.celLinks = { ...f.celLinks };
+  }
+  return serializedFrame;
+}
+
+function deserializeFrame(f: SerializedFrame): Frame {
+  const cels: Record<string, Uint8ClampedArray> = {};
+  for (const [lid, b64] of Object.entries(f.celsB64 ?? {})) {
+    cels[lid] = base64ToUint8Clamped(b64);
+  }
+  const frame: Frame = {
+    id: f.id,
+    durationMs: f.durationMs,
+    instances: (f.instances ?? []).map((inst) => ({
+      id: inst.id,
+      componentId: inst.componentId,
+      layerId: inst.layerId,
+      x: inst.x,
+      y: inst.y,
+      flipX: inst.flipX,
+      flipY: inst.flipY,
+      opacity: inst.opacity,
+      ...(inst.frameOffset !== undefined ? { frameOffset: inst.frameOffset } : {}),
+      ...(inst.animated !== undefined ? { animated: inst.animated } : {}),
+    })),
+    cels,
+    hitboxes: (f.hitboxes ?? []).map((b) => ({ ...b })),
+    hurtboxes: (f.hurtboxes ?? []).map((b) => ({ ...b })),
+    sockets: (f.sockets ?? []).map((s) => ({ ...s })),
+  };
+  if (f.celLinks && Object.keys(f.celLinks).length > 0) {
+    frame.celLinks = { ...f.celLinks };
+  }
+  return frame;
+}
+
+function cloneFrameWithFreshIds(src: Frame): Frame {
+  const cels: Record<string, Uint8ClampedArray> = {};
+  for (const [lid, buf] of Object.entries(src.cels)) {
+    cels[lid] = new Uint8ClampedArray(buf);
+  }
+  const cloned: Frame = {
+    id: createId('frame'),
+    durationMs: src.durationMs,
+    cels,
+    instances: src.instances.map((i) => ({ ...i, id: createId('inst') })),
+    celLinks: {},
+    hitboxes: (src.hitboxes ?? []).map((b) => ({ ...b, id: createId('hbox') })),
+    hurtboxes: (src.hurtboxes ?? []).map((b) => ({ ...b, id: createId('hbox') })),
+    sockets: (src.sockets ?? []).map((s) => ({ ...s, id: createId('sock') })),
+  };
+  return cloned;
+}
+
+function createEmptyFrameForLayers(width: number, height: number, layers: Layer[]): Frame {
+  const cels: Record<string, Uint8ClampedArray> = {};
+  for (const layer of layers) {
+    if ((layer.type ?? 'pixel') !== 'pixel') continue;
+    cels[layer.id] = new Uint8ClampedArray(width * height * 4);
+  }
+  return {
+    id: createId('frame'),
+    durationMs: 120,
+    cels,
+    instances: [],
+    celLinks: {},
+    hitboxes: [],
+    hurtboxes: [],
+    sockets: [],
+  };
+}
+
+function normalizePlaybackMode(raw: unknown): PlaybackMode {
+  return raw === 'reverse' || raw === 'pingpong' ? raw : 'forward';
+}
+
 @Injectable({ providedIn: 'root' })
 export class FileIoService {
   serializeProject(proj: SpriteProject): string {
     const payload: SerializedProjectPayload = {
       format: 'spritarium-project',
-      version: 2,
+      version: 3,
       id: proj.id,
       name: proj.name,
       width: proj.width,
@@ -196,7 +330,13 @@ export class FileIoService {
         blendMode: l.blendMode ?? 'normal',
         clippingMask: l.clippingMask ?? false,
       })),
-      tags: proj.tags.map((t) => ({ ...t })),
+      animations: proj.animations.map((anim) => ({
+        id: anim.id,
+        name: anim.name,
+        color: anim.color,
+        playbackMode: anim.playbackMode,
+        frames: anim.frames.map(serializeFrame),
+      })),
       references: proj.references.map((r) => ({ ...r })),
       palette: [...proj.palette],
       components: proj.components.map((c) => {
@@ -228,36 +368,6 @@ export class FileIoService {
         if (c.tags !== undefined) serialized.tags = [...c.tags];
         return serialized;
       }),
-      frames: proj.frames.map((f) => {
-        const celsB64: Record<string, string> = {};
-        for (const [lid, buf] of Object.entries(f.cels)) {
-          celsB64[lid] = uint8ToBase64(buf);
-        }
-        const serializedFrame: SerializedFrame = {
-          id: f.id,
-          durationMs: f.durationMs,
-          instances: f.instances.map((inst) => ({
-            id: inst.id,
-            componentId: inst.componentId,
-            layerId: inst.layerId,
-            x: inst.x,
-            y: inst.y,
-            flipX: inst.flipX,
-            flipY: inst.flipY,
-            opacity: inst.opacity,
-            ...(inst.frameOffset !== undefined ? { frameOffset: inst.frameOffset } : {}),
-            ...(inst.animated !== undefined ? { animated: inst.animated } : {}),
-          })),
-          celsB64,
-          hitboxes: (f.hitboxes ?? []).map((b) => ({ ...b })),
-          hurtboxes: (f.hurtboxes ?? []).map((b) => ({ ...b })),
-          sockets: (f.sockets ?? []).map((s) => ({ ...s })),
-        };
-        if (f.celLinks && Object.keys(f.celLinks).length > 0) {
-          serializedFrame.celLinks = { ...f.celLinks };
-        }
-        return serializedFrame;
-      }),
     };
     return JSON.stringify(payload);
   }
@@ -267,9 +377,17 @@ export class FileIoService {
     if (data.format !== 'spritarium-project') {
       throw new Error('El archivo no es un proyecto válido de Spritarium.');
     }
-    if (data.version !== undefined && data.version !== 1 && data.version !== 2) {
+    if (
+      data.version !== undefined &&
+      data.version !== 1 &&
+      data.version !== 2 &&
+      data.version !== 3
+    ) {
       throw new Error(`Versión de proyecto no soportada: ${String(data.version)}.`);
     }
+
+    const width = data.width!;
+    const height = data.height!;
 
     const layers: Layer[] = (data.layers ?? []).map((l) => ({
       id: l.id,
@@ -323,44 +441,100 @@ export class FileIoService {
       return master;
     });
 
-    const frames: Frame[] = (data.frames ?? []).map((f) => {
-      const cels: Record<string, Uint8ClampedArray> = {};
-      for (const [lid, b64] of Object.entries(f.celsB64 ?? {})) {
-        cels[lid] = base64ToUint8Clamped(b64);
+    let animations: AnimationClip[];
+
+    if (Array.isArray(data.animations)) {
+      animations = data.animations.map((a, idx) => {
+        const animFrames = (a.frames ?? []).map(deserializeFrame);
+        if (animFrames.length === 0) {
+          animFrames.push(createEmptyFrameForLayers(width, height, layers));
+        }
+        return {
+          id: a.id || createId('anim'),
+          name: (a.name ?? '').trim() || `Animación ${idx + 1}`,
+          color: a.color || ANIMATION_COLOR_PALETTE[idx % ANIMATION_COLOR_PALETTE.length],
+          playbackMode: normalizePlaybackMode(a.playbackMode),
+          frames: animFrames,
+        };
+      });
+      if (animations.length === 0) {
+        animations = [
+          {
+            id: createId('anim'),
+            name: 'Idle',
+            color: ANIMATION_COLOR_PALETTE[0],
+            playbackMode: 'forward',
+            frames: [createEmptyFrameForLayers(width, height, layers)],
+          },
+        ];
       }
-      const frame: Frame = {
-        id: f.id,
-        durationMs: f.durationMs,
-        instances: (f.instances ?? []).map((inst) => ({
-          id: inst.id,
-          componentId: inst.componentId,
-          layerId: inst.layerId,
-          x: inst.x,
-          y: inst.y,
-          flipX: inst.flipX,
-          flipY: inst.flipY,
-          opacity: inst.opacity,
-          ...(inst.frameOffset !== undefined ? { frameOffset: inst.frameOffset } : {}),
-          ...(inst.animated !== undefined ? { animated: inst.animated } : {}),
-        })),
-        cels,
-        hitboxes: (f.hitboxes ?? []).map((b) => ({ ...b })),
-        hurtboxes: (f.hurtboxes ?? []).map((b) => ({ ...b })),
-        sockets: (f.sockets ?? []).map((s) => ({ ...s })),
-      };
-      if (f.celLinks && Object.keys(f.celLinks).length > 0) {
-        frame.celLinks = { ...f.celLinks };
+    } else {
+      // Legacy v1 / v2 migration from flat frames[] + tags[]
+      const legacyFrames: Frame[] = (data.frames ?? []).map(deserializeFrame);
+      if (legacyFrames.length === 0) {
+        legacyFrames.push(createEmptyFrameForLayers(width, height, layers));
       }
-      return frame;
-    });
+
+      const legacyTags = data.tags ?? [];
+      if (legacyTags.length === 0) {
+        animations = [
+          {
+            id: createId('anim'),
+            name: 'Idle',
+            color: ANIMATION_COLOR_PALETTE[0],
+            playbackMode: 'forward',
+            frames: legacyFrames,
+          },
+        ];
+      } else {
+        const sortedTags = [...legacyTags].sort((a, b) => a.fromFrame - b.fromFrame);
+        const covered = new Set<number>();
+        animations = sortedTags.map((tag, idx) => {
+          const from = Math.max(0, Math.min(tag.fromFrame, legacyFrames.length - 1));
+          const to = Math.max(from, Math.min(tag.toFrame, legacyFrames.length - 1));
+          const clipFrames: Frame[] = [];
+          for (let i = from; i <= to; i++) {
+            if (covered.has(i)) {
+              clipFrames.push(cloneFrameWithFreshIds(legacyFrames[i]));
+            } else {
+              clipFrames.push(legacyFrames[i]);
+              covered.add(i);
+            }
+          }
+          return {
+            id: tag.id || createId('anim'),
+            name: (tag.name ?? '').trim() || `Animación ${idx + 1}`,
+            color: tag.color || ANIMATION_COLOR_PALETTE[idx % ANIMATION_COLOR_PALETTE.length],
+            playbackMode: 'forward' as PlaybackMode,
+            frames: clipFrames,
+          };
+        });
+
+        const uncoveredFrames: Frame[] = [];
+        for (let i = 0; i < legacyFrames.length; i++) {
+          if (!covered.has(i)) {
+            uncoveredFrames.push(legacyFrames[i]);
+          }
+        }
+        if (uncoveredFrames.length > 0) {
+          animations.push({
+            id: createId('anim'),
+            name: 'Otros',
+            color: '#94a3b8',
+            playbackMode: 'forward',
+            frames: uncoveredFrames,
+          });
+        }
+      }
+    }
 
     return {
       id: data.id!,
       name: data.name!,
-      width: data.width!,
-      height: data.height!,
+      width,
+      height,
       layers,
-      tags: (data.tags ?? []).map((t) => ({ ...t })),
+      animations,
       references: (data.references ?? []).map((r) => ({ ...r })),
       palette: [...(data.palette ?? [])],
       colorMode: data.colorMode ?? 'rgba',
@@ -368,7 +542,6 @@ export class FileIoService {
       pivot: data.pivot ? { x: data.pivot.x, y: data.pivot.y } : null,
       slices: (data.slices ?? []).map((s) => ({ ...s })),
       components,
-      frames,
     };
   }
 
@@ -390,7 +563,7 @@ export class FileIoService {
       const { writeTextFile } = await import('@tauri-apps/plugin-fs');
       const path = await save({
         defaultPath: options?.existingPath || defaultName,
-        filters: [{ name: 'Proyecto Spritarium', extensions: ['json'] }],
+        filters: [{ name: 'Proyecto Spritarium', extensions: ['json', 'spritarium'] }],
       });
       if (!path) return { saved: false };
       await writeTextFile(path, json);
@@ -407,7 +580,7 @@ export class FileIoService {
       const { readTextFile } = await import('@tauri-apps/plugin-fs');
       const selected = await open({
         multiple: false,
-        filters: [{ name: 'Proyecto Spritarium', extensions: ['json'] }],
+        filters: [{ name: 'Proyecto Spritarium', extensions: ['spritarium', 'json'] }],
       });
       if (!selected || Array.isArray(selected)) return null;
       const content = await readTextFile(selected);
@@ -420,7 +593,7 @@ export class FileIoService {
     return new Promise((resolve) => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = '.json,application/json';
+      input.accept = '.spritarium,.json,application/json';
       input.onchange = async () => {
         const file = input.files?.[0];
         if (!file) {
@@ -615,10 +788,11 @@ export class FileIoService {
   async renderFrameToPngBase64(
     proj: SpriteProject,
     frameIndex: number,
-    options?: RenderPngOptions
+    options?: RenderPngOptions & { animationId?: string | null }
   ): Promise<RenderPngResult> {
-    const safeIdx = Math.max(0, Math.min(frameIndex, proj.frames.length - 1));
-    const frame = proj.frames[safeIdx];
+    const anim = this.resolveAnimation(proj, options?.animationId);
+    const safeIdx = Math.max(0, Math.min(frameIndex, anim.frames.length - 1));
+    const frame = anim.frames[safeIdx];
     const composed = compositeFrameAdvanced(
       frame,
       proj.layers,
@@ -761,7 +935,8 @@ export class FileIoService {
     proj: SpriteProject,
     activeFrameIndex: number,
     options: ExportOptions,
-    target: ExportToDiskTarget
+    target: ExportToDiskTarget,
+    activeAnimationId?: string | null
   ): Promise<ExportToDiskResult> {
     if (!target.outputPath && !target.outputDir) {
       throw new Error('Provide either outputPath or outputDir for disk export.');
@@ -780,15 +955,21 @@ export class FileIoService {
     };
 
     if (options.format === 'png') {
-      const pngBytes = await this.renderFrameToPngBytes(proj, activeFrameIndex, options.scale);
+      const pngBytes = await this.renderFrameToPngBytes(
+        proj,
+        activeFrameIndex,
+        options.scale,
+        undefined,
+        activeAnimationId
+      );
       const outPath = resolveSinglePath(`${safeProject}_frame${activeFrameIndex + 1}.png`, 'png');
       await this.writeBinaryFileDirect(outPath, pngBytes);
       return { files: [outPath] };
     }
 
-    const doSplitByTag =
-      Boolean(options.splitByTag) &&
-      proj.tags.length > 0 &&
+    const doSplitByAnimation =
+      Boolean(options.splitByAnimation) &&
+      proj.animations.length > 0 &&
       (options.format === 'spritesheet' ||
         options.format === 'gif' ||
         options.format === 'png-sequence');
@@ -798,7 +979,7 @@ export class FileIoService {
       (options.format === 'spritesheet' || options.format === 'png-sequence');
 
     const isMultiFile =
-      options.format === 'png-sequence' || doSplitByTag || doSplitByLayer;
+      options.format === 'png-sequence' || doSplitByAnimation || doSplitByLayer;
 
     if (!isMultiFile) {
       if (options.format === 'spritesheet') {
@@ -819,13 +1000,12 @@ export class FileIoService {
         return { files: writtenFiles, metadata };
       }
 
-      const tag = options.tagId ? proj.tags.find((t) => t.id === options.tagId) : null;
-      const frameIndices = this.getRangeIndices(
-        tag ? tag.fromFrame : 0,
-        tag ? Math.min(tag.toFrame, proj.frames.length - 1) : proj.frames.length - 1
-      );
-      const gifBytes = this.encodeGifForFrames(proj, frameIndices, options.scale);
-      const suffix = tag ? `_${sanitizeName(tag.name)}` : '';
+      const anim = options.animationId
+        ? proj.animations.find((a) => a.id === options.animationId) ?? null
+        : null;
+      const { entries } = this.flattenExportFrames(proj, options.animationId);
+      const gifBytes = this.encodeGifForFrames(proj, entries, options.scale);
+      const suffix = anim ? `_${sanitizeName(anim.name)}` : '';
       const outPath = resolveSinglePath(`${safeProject}${suffix}.gif`, 'gif');
       await this.writeBinaryFileDirect(outPath, gifBytes);
       return { files: [outPath] };
@@ -833,29 +1013,32 @@ export class FileIoService {
 
     const outputDir = target.outputDir;
     if (!outputDir) {
-      throw new Error('Multi-file exports (png-sequence, splitByTag, splitByLayer) require outputDir.');
+      throw new Error('Multi-file exports (png-sequence, splitByAnimation, splitByLayer) require outputDir.');
     }
 
-    const tagSlices: Array<{ suffix: string; frameIndices: number[] }> = doSplitByTag
-      ? proj.tags.map((t) => ({
-          suffix: `_${sanitizeName(t.name)}`,
-          frameIndices: this.getRangeIndices(
-            t.fromFrame,
-            Math.min(t.toFrame, proj.frames.length - 1)
-          ),
-        }))
-      : (() => {
-          const tag = options.tagId ? proj.tags.find((t) => t.id === options.tagId) : null;
-          return [
-            {
-              suffix: tag ? `_${sanitizeName(tag.name)}` : '',
-              frameIndices: this.getRangeIndices(
-                tag ? tag.fromFrame : 0,
-                tag ? Math.min(tag.toFrame, proj.frames.length - 1) : proj.frames.length - 1
-              ),
-            },
-          ];
-        })();
+    const animSlices: Array<{ suffix: string; entries: ExportFrameEntry[]; frameTags: ExportFrameTag[] }> =
+      doSplitByAnimation
+        ? proj.animations.map((anim) => {
+            const flattened = this.flattenExportFrames(proj, anim.id);
+            return {
+              suffix: `_${sanitizeName(anim.name)}`,
+              entries: flattened.entries,
+              frameTags: flattened.frameTags,
+            };
+          })
+        : (() => {
+            const anim = options.animationId
+              ? proj.animations.find((a) => a.id === options.animationId) ?? null
+              : null;
+            const flattened = this.flattenExportFrames(proj, options.animationId);
+            return [
+              {
+                suffix: anim ? `_${sanitizeName(anim.name)}` : '',
+                entries: flattened.entries,
+                frameTags: flattened.frameTags,
+              },
+            ];
+          })();
 
     const isLayerEffectivelyVisible = (layer: Layer): boolean => {
       if (!layer.visible) return false;
@@ -886,14 +1069,15 @@ export class FileIoService {
     }
 
     let lastMeta: object | undefined;
-    for (const tagSlice of tagSlices) {
-      if (tagSlice.frameIndices.length === 0) continue;
+    for (const animSlice of animSlices) {
+      if (animSlice.entries.length === 0) continue;
       for (const layerSlice of layerSlices) {
-        const stem = `${safeProject}${tagSlice.suffix}${layerSlice.suffix}`;
+        const stem = `${safeProject}${animSlice.suffix}${layerSlice.suffix}`;
         if (options.format === 'spritesheet') {
           const pngName = `${stem}_sheet.png`;
           const { canvas, metadata } = this.buildSpriteSheet(proj, options, {
-            frameIndices: tagSlice.frameIndices,
+            entries: animSlice.entries,
+            frameTags: animSlice.frameTags,
             onlyLayerId: layerSlice.onlyLayerId,
             imageName: pngName,
           });
@@ -911,22 +1095,23 @@ export class FileIoService {
           const gifPath = joinExportPath(outputDir, `${stem}.gif`);
           const gifBytes = this.encodeGifForFrames(
             proj,
-            tagSlice.frameIndices,
+            animSlice.entries,
             options.scale,
             layerSlice.onlyLayerId
           );
           await this.writeBinaryFileDirect(gifPath, gifBytes);
           writtenFiles.push(gifPath);
         } else if (options.format === 'png-sequence') {
-          for (let i = 0; i < tagSlice.frameIndices.length; i++) {
-            const fIdx = tagSlice.frameIndices[i];
+          for (let i = 0; i < animSlice.entries.length; i++) {
+            const entry = animSlice.entries[i];
             const num = String(i + 1).padStart(3, '0');
             const pngPath = joinExportPath(outputDir, `${stem}_${num}.png`);
             const pngBytes = await this.renderFrameToPngBytes(
               proj,
-              fIdx,
+              entry.localIndex,
               options.scale,
-              layerSlice.onlyLayerId
+              layerSlice.onlyLayerId,
+              entry.animation.id
             );
             await this.writeBinaryFileDirect(pngPath, pngBytes);
             writtenFiles.push(pngPath);
@@ -1075,20 +1260,17 @@ export class FileIoService {
     options: ExportOptions,
     override?: BuildSpriteSheetOverride
   ): { canvas: HTMLCanvasElement; metadata: object } {
-    const tag = !override?.frameIndices && options.tagId
-      ? proj.tags.find((t) => t.id === options.tagId) ?? null
-      : null;
+    let entries: ExportFrameEntry[];
+    let frameTags: ExportFrameTag[];
 
-    let frameIndices: number[];
-    if (override?.frameIndices) {
-      frameIndices = override.frameIndices.filter(
-        (idx) => idx >= 0 && idx < proj.frames.length
-      );
+    if (override?.entries) {
+      entries = override.entries;
+      frameTags = override.frameTags ?? [];
     } else {
-      const startIdx = tag ? tag.fromFrame : 0;
-      const endIdx = tag ? Math.min(tag.toFrame, proj.frames.length - 1) : proj.frames.length - 1;
-      frameIndices = [];
-      for (let i = startIdx; i <= endIdx; i++) frameIndices.push(i);
+      const targetAnimId = override?.animationId !== undefined ? override.animationId : options.animationId;
+      const flattened = this.flattenExportFrames(proj, targetAnimId);
+      entries = flattened.entries;
+      frameTags = override?.frameTags ?? flattened.frameTags;
     }
 
     const scale = options.scale;
@@ -1096,18 +1278,18 @@ export class FileIoService {
     const fh = proj.height * scale;
     const pad = Math.max(0, options.padding);
 
-    let cols = Math.max(1, frameIndices.length);
+    let cols = Math.max(1, entries.length);
     let rows = 1;
     if (options.layout === 'vertical') {
       cols = 1;
-      rows = Math.max(1, frameIndices.length);
+      rows = Math.max(1, entries.length);
     } else if (options.layout === 'grid') {
-      cols = Math.max(1, Math.ceil(Math.sqrt(frameIndices.length)));
-      rows = Math.max(1, Math.ceil(frameIndices.length / cols));
+      cols = Math.max(1, Math.ceil(Math.sqrt(entries.length)));
+      rows = Math.max(1, Math.ceil(entries.length / cols));
     }
 
-    const sheetW = frameIndices.length > 0 ? cols * fw + (cols + 1) * pad : 1;
-    const sheetH = frameIndices.length > 0 ? rows * fh + (rows + 1) * pad : 1;
+    const sheetW = entries.length > 0 ? cols * fw + (cols + 1) * pad : 1;
+    const sheetH = entries.length > 0 ? rows * fh + (rows + 1) * pad : 1;
 
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, sheetW);
@@ -1125,8 +1307,8 @@ export class FileIoService {
     const includeMetadata = options.includeMetadata !== false;
     const framesMeta: Record<string, unknown> = {};
 
-    frameIndices.forEach((fIdx, i) => {
-      const frame = proj.frames[fIdx];
+    entries.forEach((entry, i) => {
+      const frame = entry.frame;
       const composed = compositeFrameAdvanced(
         frame,
         proj.layers,
@@ -1134,7 +1316,7 @@ export class FileIoService {
         proj.width,
         proj.height,
         {
-          frameIndex: fIdx,
+          frameIndex: entry.localIndex,
           onlyLayerId: override?.onlyLayerId,
         }
       );
@@ -1192,31 +1374,12 @@ export class FileIoService {
         }));
       }
 
-      framesMeta[`${proj.name}_${fIdx}`] = frameEntry;
+      framesMeta[`${proj.name}_${entry.globalIndex}`] = frameEntry;
     });
-
-    const minIncludedIdx = frameIndices.length > 0 ? frameIndices[0] : 0;
-    const maxIncludedIdx = frameIndices.length > 0 ? frameIndices[frameIndices.length - 1] : -1;
-
-    const frameTags = proj.tags
-      .filter((t) => {
-        if (tag) return t.id === tag.id;
-        if (override?.frameIndices) {
-          return t.fromFrame >= minIncludedIdx && t.toFrame <= maxIncludedIdx;
-        }
-        return true;
-      })
-      .map((t) => ({
-        name: t.name,
-        from: t.fromFrame - minIncludedIdx,
-        to: t.toFrame - minIncludedIdx,
-        direction: 'forward',
-        color: t.color,
-      }));
 
     const metaObj: Record<string, unknown> = {
       app: 'Spritarium',
-      version: '0.2.0',
+      version: '0.3.0',
       image: override?.imageName ?? `${proj.name}_sheet.png`,
       format: 'RGBA8888',
       size: { w: sheetW, h: sheetH },
@@ -1256,10 +1419,17 @@ export class FileIoService {
   async exportAsset(
     proj: SpriteProject,
     activeFrameIndex: number,
-    options: ExportOptions
+    options: ExportOptions,
+    activeAnimationId?: string | null
   ): Promise<boolean> {
     if (options.format === 'png') {
-      const pngBytes = await this.renderFrameToPngBytes(proj, activeFrameIndex, options.scale);
+      const pngBytes = await this.renderFrameToPngBytes(
+        proj,
+        activeFrameIndex,
+        options.scale,
+        undefined,
+        activeAnimationId
+      );
       return this.saveBinaryFile(
         pngBytes,
         `${proj.name}_frame${activeFrameIndex + 1}.png`,
@@ -1268,9 +1438,9 @@ export class FileIoService {
       );
     }
 
-    const doSplitByTag =
-      Boolean(options.splitByTag) &&
-      proj.tags.length > 0 &&
+    const doSplitByAnimation =
+      Boolean(options.splitByAnimation) &&
+      proj.animations.length > 0 &&
       (options.format === 'spritesheet' ||
         options.format === 'gif' ||
         options.format === 'png-sequence');
@@ -1280,7 +1450,7 @@ export class FileIoService {
       (options.format === 'spritesheet' || options.format === 'png-sequence');
 
     const isMultiFileExport =
-      options.format === 'png-sequence' || doSplitByTag || doSplitByLayer;
+      options.format === 'png-sequence' || doSplitByAnimation || doSplitByLayer;
 
     if (!isMultiFileExport) {
       if (options.format === 'spritesheet') {
@@ -1299,37 +1469,39 @@ export class FileIoService {
       }
 
       // Single GIF
-      const tag = options.tagId ? proj.tags.find((t) => t.id === options.tagId) : null;
-      const frameIndices = this.getRangeIndices(
-        tag ? tag.fromFrame : 0,
-        tag ? Math.min(tag.toFrame, proj.frames.length - 1) : proj.frames.length - 1
-      );
-      const gifBytes = this.encodeGifForFrames(proj, frameIndices, options.scale);
-      const suffix = tag ? `_${sanitizeName(tag.name)}` : '';
+      const anim = options.animationId
+        ? proj.animations.find((a) => a.id === options.animationId) ?? null
+        : null;
+      const { entries } = this.flattenExportFrames(proj, options.animationId);
+      const gifBytes = this.encodeGifForFrames(proj, entries, options.scale);
+      const suffix = anim ? `_${sanitizeName(anim.name)}` : '';
       return this.saveBinaryFile(gifBytes, `${proj.name}${suffix}.gif`, 'GIF Animado', ['gif']);
     }
 
-    // Batch / multi-file export (png-sequence, splitByTag, and/or splitByLayer)
-    const tagSlices: Array<{ suffix: string; frameIndices: number[] }> = doSplitByTag
-      ? proj.tags.map((t) => ({
-          suffix: `_${sanitizeName(t.name)}`,
-          frameIndices: this.getRangeIndices(
-            t.fromFrame,
-            Math.min(t.toFrame, proj.frames.length - 1)
-          ),
-        }))
-      : (() => {
-          const tag = options.tagId ? proj.tags.find((t) => t.id === options.tagId) : null;
-          return [
-            {
-              suffix: tag ? `_${sanitizeName(tag.name)}` : '',
-              frameIndices: this.getRangeIndices(
-                tag ? tag.fromFrame : 0,
-                tag ? Math.min(tag.toFrame, proj.frames.length - 1) : proj.frames.length - 1
-              ),
-            },
-          ];
-        })();
+    // Batch / multi-file export (png-sequence, splitByAnimation, and/or splitByLayer)
+    const animSlices: Array<{ suffix: string; entries: ExportFrameEntry[]; frameTags: ExportFrameTag[] }> =
+      doSplitByAnimation
+        ? proj.animations.map((anim) => {
+            const flattened = this.flattenExportFrames(proj, anim.id);
+            return {
+              suffix: `_${sanitizeName(anim.name)}`,
+              entries: flattened.entries,
+              frameTags: flattened.frameTags,
+            };
+          })
+        : (() => {
+            const anim = options.animationId
+              ? proj.animations.find((a) => a.id === options.animationId) ?? null
+              : null;
+            const flattened = this.flattenExportFrames(proj, options.animationId);
+            return [
+              {
+                suffix: anim ? `_${sanitizeName(anim.name)}` : '',
+                entries: flattened.entries,
+                frameTags: flattened.frameTags,
+              },
+            ];
+          })();
 
     const isLayerEffectivelyVisible = (layer: Layer): boolean => {
       if (!layer.visible) return false;
@@ -1367,16 +1539,17 @@ export class FileIoService {
 
     const baseProjectName = sanitizeName(proj.name);
 
-    for (const tagSlice of tagSlices) {
-      if (tagSlice.frameIndices.length === 0) continue;
+    for (const animSlice of animSlices) {
+      if (animSlice.entries.length === 0) continue;
 
       for (const layerSlice of layerSlices) {
-        const stem = `${baseProjectName}${tagSlice.suffix}${layerSlice.suffix}`;
+        const stem = `${baseProjectName}${animSlice.suffix}${layerSlice.suffix}`;
 
         if (options.format === 'spritesheet') {
           const pngName = `${stem}_sheet.png`;
           const { canvas, metadata } = this.buildSpriteSheet(proj, options, {
-            frameIndices: tagSlice.frameIndices,
+            entries: animSlice.entries,
+            frameTags: animSlice.frameTags,
             onlyLayerId: layerSlice.onlyLayerId,
             imageName: pngName,
           });
@@ -1389,20 +1562,21 @@ export class FileIoService {
         } else if (options.format === 'gif') {
           const gifBytes = this.encodeGifForFrames(
             proj,
-            tagSlice.frameIndices,
+            animSlice.entries,
             options.scale,
             layerSlice.onlyLayerId
           );
           await this.writeBatchBinary(targetDir, `${stem}.gif`, gifBytes, 'image/gif');
         } else if (options.format === 'png-sequence') {
-          for (let i = 0; i < tagSlice.frameIndices.length; i++) {
-            const fIdx = tagSlice.frameIndices[i];
+          for (let i = 0; i < animSlice.entries.length; i++) {
+            const entry = animSlice.entries[i];
             const num = String(i + 1).padStart(3, '0');
             const pngBytes = await this.renderFrameToPngBytes(
               proj,
-              fIdx,
+              entry.localIndex,
               options.scale,
-              layerSlice.onlyLayerId
+              layerSlice.onlyLayerId,
+              entry.animation.id
             );
             await this.writeBatchBinary(targetDir, `${stem}_${num}.png`, pngBytes, 'image/png');
           }
@@ -1413,32 +1587,67 @@ export class FileIoService {
     return true;
   }
 
-  private getRangeIndices(startIdx: number, endIdx: number): number[] {
-    const out: number[] = [];
-    const safeStart = Math.max(0, startIdx);
-    for (let i = safeStart; i <= endIdx; i++) {
-      out.push(i);
+  private resolveAnimation(proj: SpriteProject, animationId?: string | null): AnimationClip {
+    if (animationId) {
+      const found = proj.animations.find((a) => a.id === animationId);
+      if (found) return found;
     }
-    return out;
+    return proj.animations[0];
+  }
+
+  private flattenExportFrames(
+    proj: SpriteProject,
+    animationId?: string | null
+  ): { entries: ExportFrameEntry[]; frameTags: ExportFrameTag[] } {
+    const selectedAnims = animationId
+      ? proj.animations.filter((a) => a.id === animationId)
+      : proj.animations;
+    const anims = selectedAnims.length > 0 ? selectedAnims : proj.animations;
+
+    const entries: ExportFrameEntry[] = [];
+    const frameTags: ExportFrameTag[] = [];
+    let globalIndex = 0;
+
+    for (const anim of anims) {
+      if (anim.frames.length === 0) continue;
+      const start = globalIndex;
+      for (let localIndex = 0; localIndex < anim.frames.length; localIndex++) {
+        entries.push({
+          frame: anim.frames[localIndex],
+          animation: anim,
+          localIndex,
+          globalIndex,
+        });
+        globalIndex++;
+      }
+      frameTags.push({
+        name: anim.name,
+        from: start,
+        to: globalIndex - 1,
+        direction: anim.playbackMode,
+        color: anim.color,
+      });
+    }
+
+    return { entries, frameTags };
   }
 
   private encodeGifForFrames(
     proj: SpriteProject,
-    frameIndices: number[],
+    entries: Array<{ frame: Frame; localIndex: number }>,
     scale: number,
     onlyLayerId?: string
   ): Uint8Array {
-    const inputs = frameIndices.map((fIdx) => {
-      const frame = proj.frames[fIdx];
+    const inputs = entries.map((entry) => {
       const composed = compositeFrameAdvanced(
-        frame,
+        entry.frame,
         proj.layers,
         proj.components,
         proj.width,
         proj.height,
-        { frameIndex: fIdx, onlyLayerId }
+        { frameIndex: entry.localIndex, onlyLayerId }
       );
-      return { pixels: composed, delayMs: frame.durationMs };
+      return { pixels: composed, delayMs: entry.frame.durationMs };
     });
     return encodeAnimatedGif(inputs, proj.width, proj.height, scale);
   }
@@ -1447,16 +1656,19 @@ export class FileIoService {
     proj: SpriteProject,
     frameIndex: number,
     scale: number,
-    onlyLayerId?: string
+    onlyLayerId?: string,
+    animationId?: string | null
   ): Promise<Uint8Array> {
-    const frame = proj.frames[frameIndex];
+    const anim = this.resolveAnimation(proj, animationId);
+    const safeIdx = Math.max(0, Math.min(frameIndex, anim.frames.length - 1));
+    const frame = anim.frames[safeIdx];
     const composed = compositeFrameAdvanced(
       frame,
       proj.layers,
       proj.components,
       proj.width,
       proj.height,
-      { frameIndex, onlyLayerId }
+      { frameIndex: safeIdx, onlyLayerId }
     );
 
     const srcCanvas = document.createElement('canvas');

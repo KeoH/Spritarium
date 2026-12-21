@@ -1,7 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { I18nService } from '../../core/i18n/i18n.service';
-import { ComponentFrame, Layer, PlaybackMode } from '../../core/models/project.models';
+import {
+  ANIMATION_COLOR_PALETTE,
+  AnimationClip,
+  ComponentFrame,
+  Layer,
+  PlaybackMode,
+} from '../../core/models/project.models';
 import { EditorStoreService } from '../../core/services/editor-store.service';
 import { hasNonEmptyPixels } from '../../core/utils/pixel-algorithms';
 import { IconComponent } from '../icon/icon.component';
@@ -124,16 +130,153 @@ function hashLinkColor(linkId: string): string {
                 </div>
                 <div class="comp-card-ms mono">{{ cFrame.durationMs }} ms</div>
                 @if (idx === 0) {
-                  <span class="comp-base-tag">
-                    {{ i18n.language() === 'es' ? 'Base' : 'Base' }}
-                  </span>
+                  <span class="comp-base-tag">Base</span>
                 }
               </button>
             }
           </div>
         </div>
       } @else {
-        <!-- Top Transport & Frame Tools Bar -->
+        <!-- Animation Clips Strip (always visible) -->
+        <div class="animations-strip">
+          <span class="anims-label">{{ i18n.t('timeline.animations') }}</span>
+          <div class="anims-scroll studio-scroll">
+            @for (anim of animations(); track anim.id; let aIdx = $index) {
+              <div
+                class="anim-tab"
+                draggable="true"
+                [class.selected]="anim.id === store.activeAnimationId()"
+                [class.dragging]="dragAnimIndex() === aIdx"
+                [class.drop-target]="dropTargetAnimIndex() === aIdx && dragAnimIndex() !== aIdx"
+                [style.--anim-color]="anim.color"
+                (dragstart)="onAnimDragStart($event, aIdx)"
+                (dragover)="onAnimDragOver($event, aIdx)"
+                (dragleave)="onAnimDragLeave(aIdx)"
+                (drop)="onAnimDrop($event, aIdx)"
+                (dragend)="onAnimDragEnd()"
+              >
+                <button
+                  type="button"
+                  class="anim-tab-main"
+                  [title]="animTabTooltip(anim)"
+                  (click)="selectAnimation(anim.id)"
+                  (dblclick)="openEditAnimation(anim)"
+                >
+                  <span class="dot"></span>
+                  <span class="anim-name">{{ anim.name }}</span>
+                  @if (anim.playbackMode === 'pingpong') {
+                    <span class="anim-mode" aria-hidden="true">↔</span>
+                  } @else if (anim.playbackMode === 'reverse') {
+                    <span class="anim-mode" aria-hidden="true">←</span>
+                  }
+                  <span class="anim-count mono">{{ anim.frames.length }}</span>
+                </button>
+                <div class="anim-tab-actions">
+                  <button
+                    type="button"
+                    class="anim-icon-btn"
+                    [title]="i18n.t('timeline.editAnimation')"
+                    [attr.aria-label]="i18n.t('timeline.editAnimation')"
+                    (click)="$event.stopPropagation(); openEditAnimation(anim)"
+                  >
+                    <app-icon name="edit" [size]="11" />
+                  </button>
+                  <button
+                    type="button"
+                    class="anim-icon-btn"
+                    [title]="i18n.t('timeline.duplicateAnimation')"
+                    [attr.aria-label]="i18n.t('timeline.duplicateAnimation')"
+                    (click)="$event.stopPropagation(); store.duplicateAnimation(anim.id)"
+                  >
+                    <app-icon name="copy" [size]="11" />
+                  </button>
+                  <button
+                    type="button"
+                    class="anim-icon-btn danger"
+                    [title]="i18n.t('timeline.deleteAnimation')"
+                    [attr.aria-label]="i18n.t('timeline.deleteAnimation')"
+                    [disabled]="animations().length <= 1"
+                    (click)="$event.stopPropagation(); onDeleteAnimation(anim.id)"
+                  >
+                    <app-icon name="close" [size]="11" />
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+          <button
+            type="button"
+            class="t-chip accent new-anim-btn"
+            [class.active]="animEditorMode() === 'create'"
+            [title]="i18n.t('timeline.newAnimation')"
+            (click)="toggleCreateAnimation()"
+          >
+            <app-icon name="plus" [size]="12" />
+            <span>{{ i18n.t('timeline.newAnimation') }}</span>
+          </button>
+        </div>
+
+        <!-- Inline Create / Edit Animation Form -->
+        @if (animEditorMode(); as mode) {
+          <div class="anim-editor-bar">
+            <span class="anim-editor-title">
+              {{
+                mode === 'create'
+                  ? i18n.t('timeline.newAnimation')
+                  : i18n.t('timeline.editAnimation')
+              }}
+            </span>
+            <input
+              type="text"
+              class="anim-name-input"
+              [placeholder]="i18n.language() === 'es' ? 'Nombre (ej. Attack)' : 'Name (e.g. Attack)'"
+              [(ngModel)]="animFormName"
+              (keydown.enter)="submitAnimationForm()"
+              (keydown.escape)="closeAnimationForm()"
+            />
+            <div class="swatch-row">
+              @for (swatch of colorPalette; track swatch) {
+                <button
+                  type="button"
+                  class="color-swatch"
+                  [class.selected]="animFormColor.toLowerCase() === swatch.toLowerCase()"
+                  [style.background]="swatch"
+                  [attr.aria-label]="swatch"
+                  (click)="animFormColor = swatch"
+                ></button>
+              }
+              <input
+                type="color"
+                [(ngModel)]="animFormColor"
+                class="anim-color-input"
+                [attr.aria-label]="i18n.t('timeline.animations')"
+              />
+            </div>
+            <select
+              class="mode-select"
+              [(ngModel)]="animFormPlaybackMode"
+              [attr.aria-label]="i18n.t('menu.animation')"
+            >
+              <option value="forward">{{ i18n.t('timeline.playbackForward') }} →</option>
+              <option value="pingpong">{{ i18n.t('timeline.playbackPingPong') }} ↔</option>
+              <option value="reverse">{{ i18n.t('timeline.playbackReverse') }} ←</option>
+            </select>
+            @if (mode === 'create') {
+              <label class="copy-frame-check">
+                <input type="checkbox" [(ngModel)]="animFormCopyCurrentFrame" />
+                <span>{{ i18n.t('timeline.copyCurrentFrame') }}</span>
+              </label>
+            }
+            <button type="button" class="t-chip accent" (click)="submitAnimationForm()">
+              {{ mode === 'create' ? i18n.t('common.create') : i18n.t('common.save') }}
+            </button>
+            <button type="button" class="t-chip" (click)="closeAnimationForm()">
+              {{ i18n.t('common.cancel') }}
+            </button>
+          </div>
+        }
+
+        <!-- Transport & Frame Tools Bar -->
         <header class="timeline-bar">
           <div class="bar-group">
             <button
@@ -173,7 +316,7 @@ function hashLinkColor(linkId: string): string {
               type="button"
               class="t-btn"
               [title]="i18n.language() === 'es' ? 'Último fotograma' : 'Last frame'"
-              (click)="selectSingleFrame(store.project().frames.length - 1)"
+              (click)="selectSingleFrame(frames().length - 1)"
             >
               <app-icon name="last" [size]="14" />
             </button>
@@ -298,6 +441,16 @@ function hashLinkColor(linkId: string): string {
             <button
               type="button"
               class="t-chip"
+              [class.active]="showThumbnails()"
+              [title]="i18n.t('timeline.thumbnails')"
+              (click)="toggleThumbnails()"
+            >
+              <app-icon name="reference" [size]="13" />
+              <span>{{ i18n.t('timeline.thumbnails') }}</span>
+            </button>
+            <button
+              type="button"
+              class="t-chip"
               [class.active]="showBatchBar() || hasMultiRange()"
               [title]="i18n.t('timeline.batchActions')"
               (click)="toggleBatchBar()"
@@ -341,7 +494,7 @@ function hashLinkColor(linkId: string): string {
               type="button"
               class="t-btn"
               [title]="i18n.language() === 'es' ? 'Mover fotograma a la derecha' : 'Move frame right'"
-              [disabled]="store.activeFrameIndex() >= store.project().frames.length - 1"
+              [disabled]="store.activeFrameIndex() >= frames().length - 1"
               (click)="store.moveFrame(store.activeFrameIndex(), 'right')"
             >
               →
@@ -350,20 +503,10 @@ function hashLinkColor(linkId: string): string {
               type="button"
               class="t-btn danger"
               [title]="i18n.t('common.delete')"
-              [disabled]="store.project().frames.length <= 1"
+              [disabled]="frames().length <= 1"
               (click)="store.deleteFrame(store.activeFrameIndex())"
             >
               <app-icon name="trash" [size]="13" />
-            </button>
-            <button
-              type="button"
-              class="t-chip"
-              [class.active]="showTagCreator()"
-              [title]="i18n.t('timeline.addTag')"
-              (click)="toggleTagCreator()"
-            >
-              <app-icon name="tag" [size]="13" />
-              <span>+ {{ i18n.t('timeline.tags') }}</span>
             </button>
           </div>
         </header>
@@ -452,6 +595,39 @@ function hashLinkColor(linkId: string): string {
               <span>{{ i18n.t('timeline.clearRange') }}</span>
             </button>
 
+            @if (otherAnimations().length > 0) {
+              <div class="bar-sep"></div>
+              <div class="transfer-group">
+                <select
+                  class="mode-select transfer-select"
+                  [ngModel]="resolvedTransferTargetId()"
+                  (ngModelChange)="transferTargetId.set($event)"
+                  [attr.aria-label]="i18n.t('timeline.animations')"
+                >
+                  @for (target of otherAnimations(); track target.id) {
+                    <option [value]="target.id">{{ target.name }}</option>
+                  }
+                </select>
+                <button
+                  type="button"
+                  class="t-chip"
+                  [title]="i18n.t('timeline.copyToAnimation')"
+                  (click)="transferSelectedRange(false)"
+                >
+                  {{ i18n.t('timeline.copyToAnimation') }}
+                </button>
+                <button
+                  type="button"
+                  class="t-chip"
+                  [disabled]="!canMoveSelectedRange()"
+                  [title]="i18n.t('timeline.moveToAnimation')"
+                  (click)="transferSelectedRange(true)"
+                >
+                  {{ i18n.t('timeline.moveToAnimation') }}
+                </button>
+              </div>
+            }
+
             @if (hasMultiRange()) {
               <button
                 type="button"
@@ -465,103 +641,25 @@ function hashLinkColor(linkId: string): string {
           </div>
         }
 
-        <!-- Optional inline Animation Tag Creator -->
-        @if (showTagCreator()) {
-          <div class="tag-creator">
-            <input
-              type="text"
-              [placeholder]="i18n.language() === 'es' ? 'Nombre (ej. Attack)' : 'Name (e.g. Attack)'"
-              [(ngModel)]="newTagName"
-              class="tag-input"
-            />
-            <label class="tag-range">
-              <span>{{ i18n.language() === 'es' ? 'Desde F' : 'From F' }}</span>
-              <input
-                type="number"
-                min="1"
-                [max]="store.project().frames.length"
-                [(ngModel)]="newTagFrom"
-              />
-            </label>
-            <label class="tag-range">
-              <span>{{ i18n.language() === 'es' ? 'Hasta F' : 'To F' }}</span>
-              <input
-                type="number"
-                min="1"
-                [max]="store.project().frames.length"
-                [(ngModel)]="newTagTo"
-              />
-            </label>
-            <input
-              type="color"
-              [(ngModel)]="newTagColor"
-              class="tag-color"
-              [attr.aria-label]="i18n.t('timeline.tags')"
-            />
-            <button type="button" class="t-chip accent" (click)="createTag()">
-              {{ i18n.t('common.create') }}
-            </button>
-            <button type="button" class="t-chip" (click)="showTagCreator.set(false)">
-              {{ i18n.t('common.cancel') }}
-            </button>
-          </div>
-        }
-
-        <!-- Animation Tags Strip -->
-        @if (store.project().tags.length > 0) {
-          <div class="tags-strip">
-            <span class="tags-label">{{ i18n.t('timeline.tags') }}:</span>
-            <button
-              type="button"
-              class="tag-pill"
-              [class.selected]="store.activeTagId() === null"
-              (click)="store.toggleActiveTag(null)"
-            >
-              {{ i18n.t('common.all') }} (1–{{ store.project().frames.length }})
-            </button>
-            @for (tag of store.project().tags; track tag.id) {
-              <div
-                class="tag-pill"
-                [class.selected]="store.activeTagId() === tag.id"
-                [style.--tag-color]="tag.color"
-              >
-                <button
-                  type="button"
-                  class="tag-pill-main"
-                  (click)="store.toggleActiveTag(tag.id)"
-                >
-                  <span class="dot"></span>
-                  <span>{{ tag.name }}</span>
-                  <span class="mono range">{{ tag.fromFrame + 1 }}–{{ tag.toFrame + 1 }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="tag-del"
-                  [title]="i18n.t('common.delete')"
-                  [attr.aria-label]="i18n.t('common.delete')"
-                  (click)="store.deleteTag(tag.id)"
-                >
-                  ×
-                </button>
-              </div>
-            }
-          </div>
-        }
-
-        <!-- Matrix: Layers (rows) x Frames (columns) -->
+        <!-- Matrix: Layers (rows) x Frames (columns) for active animation -->
         <div class="matrix-scroll studio-scroll">
           <table class="cel-matrix" role="grid">
             <thead>
               <tr>
                 <th class="layer-col-header" [title]="i18n.t('timeline.dragHint')">
-                  {{ i18n.t('layers.title') }} / {{ i18n.t('timeline.frames') }}
+                  <span class="active-anim-indicator">
+                    <span
+                      class="dot"
+                      [style.background]="store.activeAnimation().color"
+                    ></span>
+                    <span>{{ store.activeAnimation().name }}</span>
+                  </span>
                 </th>
                 @for (frame of frames(); track frame.id; let fIdx = $index) {
                   <th
                     class="frame-col-header"
                     draggable="true"
                     [class.active-frame]="fIdx === store.activeFrameIndex()"
-                    [class.in-tag]="isFrameInActiveTag(fIdx)"
                     [class.in-range]="isFrameInSelectedRange(fIdx)"
                     [class.dragging]="dragFrameIndex() === fIdx"
                     [class.drop-target]="dropTargetFrameIndex() === fIdx && dragFrameIndex() !== fIdx"
@@ -573,8 +671,17 @@ function hashLinkColor(linkId: string): string {
                     (drop)="onFrameDrop($event, fIdx)"
                     (dragend)="onFrameDragEnd()"
                   >
-                    <div class="frame-num mono">{{ fIdx + 1 }}</div>
-                    <div class="frame-ms mono">{{ frame.durationMs }}</div>
+                    @if (showThumbnails()) {
+                      <div class="frame-thumb pixel-checker">
+                        @if (frameThumbnail(fIdx); as thumbUrl) {
+                          <img [src]="thumbUrl" alt="" class="pixelated" draggable="false" />
+                        }
+                      </div>
+                    }
+                    <div class="frame-meta">
+                      <span class="frame-num mono">{{ fIdx + 1 }}</span>
+                      <span class="frame-ms mono">{{ frame.durationMs }}</span>
+                    </div>
                   </th>
                 }
               </tr>
@@ -655,6 +762,239 @@ function hashLinkColor(linkId: string): string {
       z-index: 6;
     }
 
+    /* Animation Clips Strip */
+    .animations-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: rgba(15, 17, 23, 0.55);
+      flex-shrink: 0;
+    }
+
+    .anims-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .anims-scroll {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      flex: 1;
+      min-width: 0;
+      padding-bottom: 1px;
+    }
+
+    .anim-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      border-bottom: 2px solid transparent;
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      padding: 2px 4px 2px 8px;
+      flex-shrink: 0;
+      user-select: none;
+      cursor: grab;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .anim-tab:active {
+      cursor: grabbing;
+    }
+
+    .anim-tab:hover {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+
+    .anim-tab.selected {
+      background: var(--bg-surface-active);
+      border-color: var(--border-strong);
+      border-bottom-color: var(--anim-color, var(--accent));
+      color: var(--text-primary);
+    }
+
+    .anim-tab.dragging {
+      opacity: 0.45;
+    }
+
+    .anim-tab.drop-target {
+      box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px var(--accent);
+    }
+
+    .anim-tab-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: transparent;
+      border: none;
+      color: inherit;
+      padding: 2px 2px;
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .anim-tab.selected .anim-tab-main {
+      font-weight: 600;
+    }
+
+    .anim-tab .dot,
+    .active-anim-indicator .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--anim-color, var(--accent));
+      flex-shrink: 0;
+    }
+
+    .anim-mode {
+      font-size: 10px;
+      opacity: 0.7;
+    }
+
+    .anim-count {
+      font-size: 10px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--bg-app);
+      color: var(--text-muted);
+      line-height: 16px;
+    }
+
+    .anim-tab.selected .anim-count {
+      color: var(--text-primary);
+    }
+
+    .anim-tab-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 1px;
+      margin-left: 2px;
+      opacity: 0.55;
+      transition: opacity 120ms ease;
+    }
+
+    .anim-tab:hover .anim-tab-actions,
+    .anim-tab.selected .anim-tab-actions,
+    .anim-tab:focus-within .anim-tab-actions {
+      opacity: 1;
+    }
+
+    .anim-icon-btn {
+      width: 20px;
+      height: 20px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+
+    .anim-icon-btn:hover:not(:disabled) {
+      background: var(--bg-panel);
+      color: var(--text-primary);
+    }
+
+    .anim-icon-btn.danger:hover:not(:disabled) {
+      color: var(--danger);
+      background: var(--danger-dim);
+    }
+
+    .anim-icon-btn:disabled {
+      opacity: 0.25;
+      cursor: not-allowed;
+    }
+
+    .new-anim-btn {
+      flex-shrink: 0;
+    }
+
+    /* Inline Create / Edit Animation Form */
+    .anim-editor-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: rgba(56, 217, 169, 0.08);
+      border-bottom: 1px solid var(--border-subtle);
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+
+    .anim-editor-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+
+    .anim-name-input {
+      height: 26px;
+      width: 150px;
+      padding: 0 8px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    .swatch-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .color-swatch {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    .color-swatch.selected {
+      border-color: #ffffff;
+      box-shadow: 0 0 0 1px var(--bg-app);
+    }
+
+    .anim-color-input {
+      width: 24px;
+      height: 22px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: transparent;
+      padding: 1px;
+      margin-left: 2px;
+    }
+
+    .copy-frame-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    /* Transport Bar */
     .timeline-bar {
       display: flex;
       align-items: center;
@@ -892,11 +1232,16 @@ function hashLinkColor(linkId: string): string {
       white-space: nowrap;
     }
 
-    .scale-group {
+    .scale-group,
+    .transfer-group {
       display: inline-flex;
       align-items: center;
-      gap: 3px;
+      gap: 4px;
       flex-shrink: 0;
+    }
+
+    .transfer-select {
+      max-width: 124px;
     }
 
     .scale-label {
@@ -1008,125 +1353,6 @@ function hashLinkColor(linkId: string): string {
       color: var(--accent-hover);
     }
 
-    .tag-creator {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 10px;
-      background: rgba(56, 217, 169, 0.08);
-      border-bottom: 1px solid var(--border-subtle);
-      flex-shrink: 0;
-    }
-
-    .tag-input {
-      height: 26px;
-      width: 150px;
-      padding: 0 8px;
-      background: var(--bg-input);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      font-size: 12px;
-    }
-
-    .tag-range {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font-size: 11px;
-      color: var(--text-secondary);
-    }
-
-    .tag-range input {
-      width: 46px;
-      height: 26px;
-      padding: 0 5px;
-      background: var(--bg-input);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      font-family: var(--font-mono);
-      font-size: 11px;
-    }
-
-    .tag-color {
-      width: 28px;
-      height: 26px;
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      background: transparent;
-      padding: 1px;
-    }
-
-    .tags-strip {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-bottom: 1px solid var(--border-subtle);
-      background: rgba(15, 17, 23, 0.45);
-      overflow-x: auto;
-      flex-shrink: 0;
-    }
-
-    .tags-label {
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--text-muted);
-    }
-
-    .tag-pill {
-      display: inline-flex;
-      align-items: center;
-      border-radius: 999px;
-      border: 1px solid var(--border-subtle);
-      background: var(--bg-surface);
-      font-size: 11px;
-      color: var(--text-secondary);
-      padding: 2px 8px;
-      gap: 4px;
-    }
-
-    .tag-pill.selected {
-      border-color: var(--tag-color, var(--accent));
-      color: var(--text-primary);
-      background: var(--bg-surface-active);
-    }
-
-    .tag-pill-main {
-      background: transparent;
-      border: none;
-      padding: 0;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      font-size: 11px;
-    }
-
-    .tag-pill .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--tag-color, var(--accent));
-    }
-
-    .tag-pill .range {
-      font-size: 10px;
-      opacity: 0.7;
-    }
-
-    .tag-del {
-      border: none;
-      background: transparent;
-      color: var(--text-muted);
-      padding: 0 2px;
-      font-size: 13px;
-      line-height: 1;
-    }
-
-    .tag-del:hover {
-      color: var(--danger);
-    }
-
     .matrix-scroll {
       flex: 1;
       overflow: auto;
@@ -1149,18 +1375,29 @@ function hashLinkColor(linkId: string): string {
       padding: 5px 10px;
       font-size: 11px;
       font-weight: 600;
-      color: var(--text-muted);
+      color: var(--text-primary);
       background: var(--bg-panel);
       border-right: 1px solid var(--border-strong);
       border-bottom: 1px solid var(--border-subtle);
+      vertical-align: bottom;
+    }
+
+    .active-anim-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 152px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .frame-col-header {
       position: sticky;
       top: 0;
       z-index: 2;
-      width: 46px;
-      min-width: 46px;
+      width: 48px;
+      min-width: 48px;
       padding: 3px 4px;
       background: var(--bg-panel);
       border-right: 1px solid var(--border-subtle);
@@ -1168,6 +1405,7 @@ function hashLinkColor(linkId: string): string {
       cursor: grab;
       text-align: center;
       user-select: none;
+      vertical-align: bottom;
     }
 
     .frame-col-header:active {
@@ -1176,10 +1414,6 @@ function hashLinkColor(linkId: string): string {
 
     .frame-col-header:hover {
       background: var(--bg-surface-hover);
-    }
-
-    .frame-col-header.in-tag {
-      border-top: 2px solid var(--accent);
     }
 
     .frame-col-header.in-range {
@@ -1199,6 +1433,35 @@ function hashLinkColor(linkId: string): string {
     .frame-col-header.drop-target {
       box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px var(--accent);
       background: rgba(56, 217, 169, 0.22);
+    }
+
+    .frame-thumb {
+      width: 34px;
+      height: 34px;
+      margin: 0 auto 3px;
+      border-radius: 3px;
+      border: 1px solid var(--border-subtle);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .frame-col-header.active-frame .frame-thumb {
+      border-color: var(--accent);
+    }
+
+    .frame-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .frame-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: center;
+      gap: 4px;
     }
 
     .frame-num {
@@ -1264,8 +1527,8 @@ function hashLinkColor(linkId: string): string {
     }
 
     .cel-cell {
-      width: 46px;
-      min-width: 46px;
+      width: 48px;
+      min-width: 48px;
       height: 28px;
       text-align: center;
       border-right: 1px solid var(--border-subtle);
@@ -1339,22 +1602,75 @@ function hashLinkColor(linkId: string): string {
 export class TimelineComponent {
   readonly store = inject(EditorStoreService);
   readonly i18n = inject(I18nService);
+  readonly colorPalette = ANIMATION_COLOR_PALETTE;
 
-  readonly showTagCreator = signal(false);
+  readonly animEditorMode = signal<'create' | 'edit' | null>(null);
+  readonly editingAnimId = signal<string | null>(null);
   readonly showBatchBar = signal(false);
+  readonly showThumbnails = signal(true);
   readonly rangeAnchor = signal<number | null>(null);
   readonly rangeEnd = signal<number | null>(null);
   readonly dragFrameIndex = signal<number | null>(null);
   readonly dropTargetFrameIndex = signal<number | null>(null);
+  readonly dragAnimIndex = signal<number | null>(null);
+  readonly dropTargetAnimIndex = signal<number | null>(null);
+  readonly transferTargetId = signal<string>('');
 
-  newTagName = 'Run';
-  newTagFrom = 1;
-  newTagTo = 4;
-  newTagColor = '#5c9dff';
+  animFormName = '';
+  animFormColor: string = ANIMATION_COLOR_PALETTE[0];
+  animFormPlaybackMode: PlaybackMode = 'forward';
+  animFormCopyCurrentFrame = false;
+
+  private thumbCanvas: HTMLCanvasElement | null = null;
+  private thumbCtx: CanvasRenderingContext2D | null = null;
+  private thumbCanvasUnavailable = false;
+
+  readonly animations = computed<AnimationClip[]>(() => {
+    this.store.revision();
+    return this.store.project().animations;
+  });
+
+  readonly otherAnimations = computed<AnimationClip[]>(() => {
+    const activeId = this.store.activeAnimationId();
+    return this.animations().filter((a) => a.id !== activeId);
+  });
+
+  readonly resolvedTransferTargetId = computed<string>(() => {
+    const others = this.otherAnimations();
+    const chosen = this.transferTargetId();
+    if (others.some((a) => a.id === chosen)) return chosen;
+    return others[0]?.id ?? '';
+  });
 
   readonly frames = computed(() => {
     this.store.revision();
-    return this.store.project().frames;
+    return this.store.activeFrames();
+  });
+
+  readonly frameThumbnails = computed<Array<string | null>>(() => {
+    if (!this.showThumbnails() || this.thumbCanvasUnavailable) return [];
+    this.store.revision();
+    this.store.activeAnimationId();
+    const proj = this.store.project();
+    const list = this.store.activeFrames();
+    const ctx = this.ensureThumbContext(proj.width, proj.height);
+    if (!ctx || !this.thumbCanvas || typeof ImageData === 'undefined') {
+      return [];
+    }
+    return list.map((_, fIdx) => {
+      try {
+        const composed = this.store.compositeProjectFrame(fIdx);
+        ctx.clearRect(0, 0, proj.width, proj.height);
+        ctx.putImageData(
+          new ImageData(new Uint8ClampedArray(composed), proj.width, proj.height),
+          0,
+          0
+        );
+        return this.thumbCanvas!.toDataURL('image/png');
+      } catch {
+        return null;
+      }
+    });
   });
 
   readonly editingComp = computed(() => {
@@ -1414,6 +1730,12 @@ export class TimelineComponent {
 
   readonly hasMultiRange = computed(() => this.selectedRange().to > this.selectedRange().from);
 
+  readonly canMoveSelectedRange = computed(() => {
+    const r = this.selectedRange();
+    const count = r.to - r.from + 1;
+    return count < this.frames().length && this.otherAnimations().length > 0;
+  });
+
   readonly activeCelIsLinked = computed(() => {
     this.store.revision();
     const frame = this.store.activeFrame();
@@ -1421,8 +1743,154 @@ export class TimelineComponent {
     return Boolean(frame?.celLinks?.[layerId]);
   });
 
+  private ensureThumbContext(w: number, h: number): CanvasRenderingContext2D | null {
+    if (this.thumbCanvasUnavailable) return null;
+    if (typeof document === 'undefined') {
+      this.thumbCanvasUnavailable = true;
+      return null;
+    }
+    if (!this.thumbCanvas) {
+      this.thumbCanvas = document.createElement('canvas');
+      try {
+        this.thumbCtx = this.thumbCanvas.getContext('2d');
+      } catch {
+        this.thumbCtx = null;
+      }
+      if (!this.thumbCtx) {
+        this.thumbCanvasUnavailable = true;
+        return null;
+      }
+    }
+    if (this.thumbCanvas.width !== w || this.thumbCanvas.height !== h) {
+      this.thumbCanvas.width = Math.max(1, w);
+      this.thumbCanvas.height = Math.max(1, h);
+    }
+    return this.thumbCtx;
+  }
+
+  frameThumbnail(fIdx: number): string | null {
+    return this.frameThumbnails()[fIdx] ?? null;
+  }
+
+  // ==================== ANIMATION CLIP CONTROLS ====================
+
+  selectAnimation(animationId: string): void {
+    this.rangeAnchor.set(0);
+    this.rangeEnd.set(0);
+    this.store.selectAnimation(animationId);
+  }
+
+  toggleCreateAnimation(): void {
+    if (this.animEditorMode() === 'create') {
+      this.closeAnimationForm();
+      return;
+    }
+    const count = this.animations().length;
+    this.animFormName = this.i18n.language() === 'es' ? `Animación ${count + 1}` : `Animation ${count + 1}`;
+    this.animFormColor = ANIMATION_COLOR_PALETTE[count % ANIMATION_COLOR_PALETTE.length];
+    this.animFormPlaybackMode = 'forward';
+    this.animFormCopyCurrentFrame = false;
+    this.editingAnimId.set(null);
+    this.animEditorMode.set('create');
+  }
+
+  openEditAnimation(anim: AnimationClip): void {
+    this.selectAnimation(anim.id);
+    this.animFormName = anim.name;
+    this.animFormColor = anim.color;
+    this.animFormPlaybackMode = anim.playbackMode;
+    this.editingAnimId.set(anim.id);
+    this.animEditorMode.set('edit');
+  }
+
+  closeAnimationForm(): void {
+    this.animEditorMode.set(null);
+    this.editingAnimId.set(null);
+  }
+
+  submitAnimationForm(): void {
+    const mode = this.animEditorMode();
+    if (!mode) return;
+    if (mode === 'create') {
+      this.store.addAnimation({
+        name: this.animFormName,
+        color: this.animFormColor,
+        playbackMode: this.animFormPlaybackMode,
+        duplicateCurrentFrame: this.animFormCopyCurrentFrame,
+      });
+      this.rangeAnchor.set(0);
+      this.rangeEnd.set(0);
+    } else {
+      const targetId = this.editingAnimId();
+      if (targetId) {
+        this.store.updateAnimation(targetId, {
+          name: this.animFormName,
+          color: this.animFormColor,
+          playbackMode: this.animFormPlaybackMode,
+        });
+      }
+    }
+    this.closeAnimationForm();
+  }
+
+  onDeleteAnimation(animationId: string): void {
+    if (this.editingAnimId() === animationId) {
+      this.closeAnimationForm();
+    }
+    this.store.deleteAnimation(animationId);
+    this.rangeAnchor.set(0);
+    this.rangeEnd.set(0);
+  }
+
+  onAnimDragStart(ev: DragEvent, aIdx: number): void {
+    this.dragAnimIndex.set(aIdx);
+    this.dropTargetAnimIndex.set(aIdx);
+    if (ev.dataTransfer) {
+      ev.dataTransfer.effectAllowed = 'move';
+      ev.dataTransfer.setData('text/plain', `anim:${aIdx}`);
+    }
+  }
+
+  onAnimDragOver(ev: DragEvent, aIdx: number): void {
+    if (this.dragAnimIndex() === null) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) {
+      ev.dataTransfer.dropEffect = 'move';
+    }
+    this.dropTargetAnimIndex.set(aIdx);
+  }
+
+  onAnimDragLeave(aIdx: number): void {
+    if (this.dropTargetAnimIndex() === aIdx) {
+      this.dropTargetAnimIndex.set(null);
+    }
+  }
+
+  onAnimDrop(ev: DragEvent, toIdx: number): void {
+    ev.preventDefault();
+    const fromIdx = this.dragAnimIndex();
+    this.dragAnimIndex.set(null);
+    this.dropTargetAnimIndex.set(null);
+    if (fromIdx === null || fromIdx === toIdx) return;
+    this.store.reorderAnimation(fromIdx, toIdx);
+  }
+
+  onAnimDragEnd(): void {
+    this.dragAnimIndex.set(null);
+    this.dropTargetAnimIndex.set(null);
+  }
+
+  animTabTooltip(anim: AnimationClip): string {
+    if (this.i18n.language() === 'es') {
+      return `${anim.name} (${anim.frames.length} fotogramas) · Doble clic para editar · Arrastra para reordenar`;
+    }
+    return `${anim.name} (${anim.frames.length} frames) · Double-click to edit · Drag to reorder`;
+  }
+
+  // ==================== PLAYBACK & TIMELINE CONTROLS ====================
+
   onPlaybackMode(mode: PlaybackMode): void {
-    this.store.playbackMode.set(mode);
+    this.store.setPlaybackMode(mode);
   }
 
   onDurationChange(val: number): void {
@@ -1474,25 +1942,12 @@ export class TimelineComponent {
     this.store.onionSkin.update((o) => ({ ...o, loop: !o.loop }));
   }
 
+  toggleThumbnails(): void {
+    this.showThumbnails.update((v) => !v);
+  }
+
   toggleBatchBar(): void {
     this.showBatchBar.update((v) => !v);
-  }
-
-  toggleTagCreator(): void {
-    const open = !this.showTagCreator();
-    if (open) {
-      const range = this.selectedRange();
-      this.newTagFrom = range.from + 1;
-      this.newTagTo = this.hasMultiRange()
-        ? range.to + 1
-        : Math.min(this.store.project().frames.length, range.from + 3);
-    }
-    this.showTagCreator.set(open);
-  }
-
-  createTag(): void {
-    this.store.addTag(this.newTagName, this.newTagFrom - 1, this.newTagTo - 1, this.newTagColor);
-    this.showTagCreator.set(false);
   }
 
   selectSingleFrame(fIdx: number): void {
@@ -1559,6 +2014,16 @@ export class TimelineComponent {
     this.store.clearCelRange(this.store.activeLayerId(), range.from, range.to);
   }
 
+  transferSelectedRange(move: boolean): void {
+    const targetId = this.resolvedTransferTargetId();
+    if (!targetId) return;
+    const range = this.selectedRange();
+    const ok = this.store.transferFramesToAnimation(range.from, range.to, targetId, move);
+    if (ok && move) {
+      this.clearFrameRange();
+    }
+  }
+
   onFrameDragStart(ev: DragEvent, fIdx: number): void {
     this.dragFrameIndex.set(fIdx);
     this.dropTargetFrameIndex.set(fIdx);
@@ -1599,11 +2064,6 @@ export class TimelineComponent {
     this.dropTargetFrameIndex.set(null);
   }
 
-  isFrameInActiveTag(fIdx: number): boolean {
-    const tag = this.store.activeTag();
-    return !!tag && fIdx >= tag.fromFrame && fIdx <= tag.toFrame;
-  }
-
   selectCel(ev: MouseEvent, frameIndex: number, layerId: string): void {
     if (ev.shiftKey) {
       const anchor = this.rangeAnchor() ?? this.store.activeFrameIndex();
@@ -1624,19 +2084,19 @@ export class TimelineComponent {
 
   celHasPixels(frameIndex: number, layerId: string): boolean {
     this.store.revision();
-    const frame = this.store.project().frames[frameIndex];
+    const frame = this.store.activeFrames()[frameIndex];
     return hasNonEmptyPixels(frame?.cels[layerId]);
   }
 
   celHasInstances(frameIndex: number, layerId: string): boolean {
     this.store.revision();
-    const frame = this.store.project().frames[frameIndex];
+    const frame = this.store.activeFrames()[frameIndex];
     return !!frame?.instances.some((i) => i.layerId === layerId);
   }
 
   celLinkId(frameIndex: number, layerId: string): string | null {
     this.store.revision();
-    const frame = this.store.project().frames[frameIndex];
+    const frame = this.store.activeFrames()[frameIndex];
     return frame?.celLinks?.[layerId] ?? null;
   }
 

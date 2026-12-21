@@ -1,5 +1,5 @@
 import { inject, Injectable, signal } from '@angular/core';
-import { SpriteProject } from '../models/project.models';
+import { getTotalFrameCount, SpriteProject } from '../models/project.models';
 import { FileIoService } from './file-io.service';
 
 export interface RecentProjectEntry {
@@ -119,7 +119,7 @@ export class RecentProjectsService {
       filePath: cleanPath,
       width: proj.width,
       height: proj.height,
-      frameCount: proj.frames.length,
+      frameCount: getTotalFrameCount(proj),
       lastOpenedAt: Date.now(),
       hasLocalSnapshot: storedSnapshot,
     };

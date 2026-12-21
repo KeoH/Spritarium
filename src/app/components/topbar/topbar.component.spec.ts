@@ -240,4 +240,59 @@ describe('TopbarComponent', () => {
 
     fixture.destroy();
   });
+
+  it('splits titlebar and options bar cleanly, removes redundant quick buttons, and guards drag events', () => {
+    const fixture = TestBed.createComponent(TopbarComponent);
+    const cmp = fixture.componentInstance;
+    const el = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+
+    // Welcome mode: single titlebar with drag region, no options row
+    expect(el.querySelector('.title-bar')).not.toBeNull();
+    expect(el.querySelectorAll('.title-bar .window-drag-region').length).toBe(1);
+    expect(el.querySelector('.options-bar')).toBeNull();
+
+    // Editor mode: titlebar with two drag regions flanking project-meta + options bar
+    store.newProject('Split_Hero', 16, 16);
+    fixture.detectChanges();
+
+    const titleBar = el.querySelector<HTMLElement>('.title-bar')!;
+    const optionsBar = el.querySelector<HTMLElement>('.options-bar')!;
+    expect(titleBar).not.toBeNull();
+    expect(optionsBar).not.toBeNull();
+    expect(titleBar.querySelectorAll('.window-drag-region').length).toBe(2);
+    expect(titleBar.querySelector('.project-meta')).not.toBeNull();
+    expect(optionsBar.getAttribute('focusgroup')).toContain('toolbar');
+
+    // Redundant buttons removed from titlebar and options bar
+    expect(el.querySelector('.options-bar [aria-label="Onion skinning"]')).toBeNull();
+    expect(titleBar.querySelector('.quick-utility-actions [aria-label="Keyboard shortcuts"]')).toBeNull();
+    expect(titleBar.querySelector('.quick-utility-actions [aria-label="User Guide"]')).toBeNull();
+    expect(titleBar.querySelector('.quick-utility-actions [aria-label="Settings"]')).not.toBeNull();
+
+    // Actions remain available in the menus
+    expect(el.querySelector('#menu-view')?.textContent).toContain('Onion skinning');
+    expect(el.querySelector('#menu-help')?.textContent).toContain('Keyboard shortcuts');
+    expect(el.querySelector('#menu-help')?.textContent).toContain('User Guide');
+
+    // Drag/dblclick handlers ignore interactive elements inside titlebar
+    Object.defineProperty(cmp, 'isTauri', { value: true, configurable: true });
+    const maxSpy = vi.spyOn(cmp, 'onToggleMaximize').mockImplementation(() => {});
+    const menuBtn = titleBar.querySelector<HTMLButtonElement>('#menu-trigger-file')!;
+    const nameInput = titleBar.querySelector<HTMLInputElement>('.project-name-input')!;
+    const dragRegion = titleBar.querySelector<HTMLElement>('.window-drag-region')!;
+
+    cmp.onTitlebarDoubleClick({ target: menuBtn } as unknown as MouseEvent);
+    cmp.onTitlebarDoubleClick({ target: nameInput } as unknown as MouseEvent);
+    expect(maxSpy).not.toHaveBeenCalled();
+
+    cmp.onTitlebarDoubleClick({ target: dragRegion } as unknown as MouseEvent);
+    expect(maxSpy).toHaveBeenCalledTimes(1);
+
+    // onDragRegionMouseDown safely ignores button/input targets
+    cmp.onDragRegionMouseDown({ target: menuBtn, button: 0, detail: 1 } as unknown as MouseEvent);
+    cmp.onDragRegionMouseDown({ target: nameInput, button: 0, detail: 1 } as unknown as MouseEvent);
+
+    fixture.destroy();
+  });
 });
