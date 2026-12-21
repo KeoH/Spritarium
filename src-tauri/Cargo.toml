@@ -1,6 +1,6 @@
 [package]
 name = "spritarium"
-version = "0.2.0"
+version = "0.3.0"
 description = "Spritarium — Pixel Art Animation Studio for Game Assets"
 authors = ["Spritarium"]
 license = "MIT"
