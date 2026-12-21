@@ -32,31 +32,37 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
   imports: [IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <header class="top-bar">
-      <!-- Far left: App icon (without app name) -->
-      @if (store.hasActiveProject()) {
-        <button
-          type="button"
-          class="brand-icon-btn"
-          [title]="i18n.t('menu.welcome')"
-          [attr.aria-label]="i18n.t('menu.welcome')"
-          (click)="onGoWelcome()"
-        >
-          <img src="icon.svg" class="brand-icon" width="22" height="22" alt="" aria-hidden="true" />
-        </button>
-      } @else {
-        <span class="brand-icon-static" aria-hidden="true">
-          <img src="icon.svg" class="brand-icon" width="22" height="22" alt="" />
-        </span>
-      }
-
-      <!-- Application menubar immediately after the icon -->
+    <header class="topbar-shell">
       <div
-        #menubarEl
-        class="menubar"
-        role="menubar"
-        aria-label="Main menu"
+        class="title-bar"
+        data-tauri-drag-region
+        (mousedown)="onDragRegionMouseDown($event)"
+        (dblclick)="onTitlebarDoubleClick($event)"
       >
+        <!-- Far left: App icon (without app name) -->
+        @if (store.hasActiveProject()) {
+          <button
+            type="button"
+            class="brand-icon-btn"
+            [title]="i18n.t('menu.welcome')"
+            [attr.aria-label]="i18n.t('menu.welcome')"
+            (click)="onGoWelcome()"
+          >
+            <img src="icon.svg" class="brand-icon" width="22" height="22" alt="" aria-hidden="true" />
+          </button>
+        } @else {
+          <span class="brand-icon-static" aria-hidden="true">
+            <img src="icon.svg" class="brand-icon" width="22" height="22" alt="" />
+          </span>
+        }
+
+        <!-- Application menubar immediately after the icon -->
+        <div
+          #menubarEl
+          class="menubar"
+          role="menubar"
+          aria-label="Main menu"
+        >
         <!-- FILE -->
         <button
           id="menu-trigger-file"
@@ -275,6 +281,15 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
           style="position-anchor: --menu-animation"
         >
           <div focusgroup="menu nomemory" aria-labelledby="menu-trigger-animation" class="menu-list">
+            <button
+              type="button"
+              class="menu-item"
+              [attr.aria-disabled]="!store.hasActiveProject()"
+              (click)="store.hasActiveProject() && runMenuAction('menu-animation', onAddAnimation)"
+            >
+              <span class="menu-item-label">+ {{ i18n.t('timeline.newAnimation') }}</span>
+              <span class="menu-shortcut"></span>
+            </button>
             <button
               type="button"
               class="menu-item"
@@ -539,10 +554,10 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
         </div>
       </div>
 
-      @if (store.hasActiveProject()) {
-        <span class="sep" role="separator" aria-orientation="vertical"></span>
+      <div class="window-drag-region" data-tauri-drag-region></div>
 
-        <div class="header-section project-meta">
+      @if (store.hasActiveProject()) {
+        <div class="header-section project-meta" data-tauri-drag-region>
           <input
             class="project-name-input"
             type="text"
@@ -558,21 +573,99 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
               [attr.aria-label]="i18n.t('modals.unsavedChangesBadge')"
             ></span>
           }
-          <span class="dim-badge" [title]="store.activeCanvasWidth() + '×' + store.activeCanvasHeight()">
+          <span
+            class="dim-badge"
+            data-tauri-drag-region
+            [title]="store.activeCanvasWidth() + '×' + store.activeCanvasHeight()"
+          >
             {{ store.activeCanvasWidth() }}×{{ store.activeCanvasHeight() }}
           </span>
         </div>
 
-        <div
-          class="window-drag-region"
-          data-tauri-drag-region
-          (mousedown)="onDragRegionMouseDown($event)"
-          (dblclick)="onToggleMaximize()"
-        ></div>
+        <div class="window-drag-region" data-tauri-drag-region></div>
+      }
 
+      <!-- Single quick Settings (gear) button -->
+      <div class="header-section quick-utility-actions">
+        <button
+          type="button"
+          class="icon-btn"
+          [title]="i18n.t('settings.title') + ' (Ctrl+,)'"
+          [attr.aria-label]="i18n.t('settings.title')"
+          (click)="openSettings.emit()"
+        >
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="10" cy="10" r="2.7" />
+            <path
+              d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1"
+            />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Circular window controls -->
+      @if (isTauri) {
+        <span class="sep" role="separator" aria-orientation="vertical"></span>
+        <div class="window-controls" aria-label="Window controls">
+          <button
+            type="button"
+            class="win-btn"
+            title="Minimize"
+            aria-label="Minimize window"
+            (click)="onMinimizeWindow()"
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <line x1="1" y1="6" x2="9" y2="6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="win-btn"
+            [title]="isMaximized() ? 'Restore' : 'Maximize'"
+            [attr.aria-label]="isMaximized() ? 'Restore window' : 'Maximize window'"
+            (click)="onToggleMaximize()"
+          >
+            @if (isMaximized()) {
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <rect x="2.8" y="1" width="6.2" height="6.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.25" />
+                <rect x="1" y="2.8" width="6.2" height="6.2" rx="1" fill="var(--win-btn-bg, #1b202d)" stroke="currentColor" stroke-width="1.25" />
+              </svg>
+            } @else {
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <rect x="1.2" y="1.2" width="7.6" height="7.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3" />
+              </svg>
+            }
+          </button>
+          <button
+            type="button"
+            class="win-btn win-close"
+            [title]="i18n.t('common.close')"
+            [attr.aria-label]="i18n.t('common.close')"
+            (click)="onCloseWindow()"
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <line x1="1.6" y1="1.6" x2="8.4" y2="8.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+              <line x1="8.4" y1="1.6" x2="1.6" y2="8.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      }
+      </div>
+
+      @if (store.hasActiveProject()) {
         <div
           #toolbarEl
-          class="header-section center-toolbar"
+          class="options-bar"
           role="toolbar"
           focusgroup="toolbar wrap"
           aria-label="Tool options and guides"
@@ -800,7 +893,7 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
             </div>
           }
 
-          <span class="sep" role="separator" aria-orientation="vertical"></span>
+          <div class="options-spacer" aria-hidden="true"></div>
 
           <!-- Always-accessible compact view chips -->
           <div class="opt-group" role="group" [attr.aria-label]="i18n.t('menu.view')">
@@ -836,16 +929,6 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
             </button>
             <button
               type="button"
-              class="icon-btn"
-              [attr.aria-pressed]="store.onionSkin().enabled"
-              [title]="i18n.t('menu.onionSkin')"
-              [attr.aria-label]="i18n.t('menu.onionSkin')"
-              (click)="toggleOnion()"
-            >
-              <app-icon name="onion" [size]="15" />
-            </button>
-            <button
-              type="button"
               class="toggle-chip compact-chip"
               [attr.aria-pressed]="currentTiledMode() !== 'none'"
               [title]="i18n.t('menu.tiledMode') + ': ' + tiledModeLabel()"
@@ -871,40 +954,7 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
 
           <span class="sep" role="separator" aria-orientation="vertical"></span>
 
-          <!-- Panel collapse toggles -->
-          <div class="opt-group" role="group" aria-label="Panels">
-            <button
-              type="button"
-              class="icon-btn"
-              [attr.aria-pressed]="!store.rightDockCollapsed()"
-              [title]="i18n.t('menu.toggleRightDock')"
-              [attr.aria-label]="i18n.t('menu.toggleRightDock')"
-              (click)="store.rightDockCollapsed.update(v => !v)"
-            >
-              <app-icon name="panelCollapse" [size]="15" />
-            </button>
-            <button
-              type="button"
-              class="icon-btn"
-              [attr.aria-pressed]="!store.timelineCollapsed()"
-              [title]="i18n.t('menu.toggleTimeline')"
-              [attr.aria-label]="i18n.t('menu.toggleTimeline')"
-              (click)="store.timelineCollapsed.update(v => !v)"
-            >
-              <app-icon name="panelCollapse" [size]="15" class="rotate-timeline-icon" />
-            </button>
-          </div>
-        </div>
-
-        <div
-          class="window-drag-region"
-          data-tauri-drag-region
-          (mousedown)="onDragRegionMouseDown($event)"
-          (dblclick)="onToggleMaximize()"
-        ></div>
-
-        <div class="header-section right-actions">
-          <div class="zoom-capsule">
+          <div class="zoom-capsule" role="group" [attr.aria-label]="i18n.t('canvas.zoom')">
             <button
               type="button"
               class="icon-btn sm"
@@ -935,107 +985,31 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
             </button>
           </div>
 
-          <button
-            type="button"
-            class="icon-btn"
-            [title]="i18n.t('menu.shortcuts') + ' (?)'"
-            [attr.aria-label]="i18n.t('menu.shortcuts')"
-            (click)="openShortcuts.emit()"
-          >
-            <app-icon name="keyboard" [size]="15" />
-          </button>
-        </div>
-      } @else {
-        <div
-          class="window-drag-region"
-          data-tauri-drag-region
-          (mousedown)="onDragRegionMouseDown($event)"
-          (dblclick)="onToggleMaximize()"
-        ></div>
-      }
+          <span class="sep" role="separator" aria-orientation="vertical"></span>
 
-      <!-- Always-accessible quick Help (?) and Settings (gear) buttons -->
-      <div class="header-section quick-utility-actions">
-        <button
-          type="button"
-          class="icon-btn"
-          [title]="i18n.t('menu.userGuide') + ' (F1)'"
-          [attr.aria-label]="i18n.t('menu.userGuide')"
-          (click)="openHelpGuide.emit()"
-        >
-          <app-icon name="help" [size]="15" />
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          [title]="i18n.t('settings.title') + ' (Ctrl+,)'"
-          [attr.aria-label]="i18n.t('settings.title')"
-          (click)="openSettings.emit()"
-        >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 20 20"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="10" cy="10" r="2.7" />
-            <path
-              d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1"
-            />
-          </svg>
-        </button>
-      </div>
-
-      <!-- Circular window controls -->
-      @if (isTauri) {
-        <span class="sep" role="separator" aria-orientation="vertical"></span>
-        <div class="window-controls" aria-label="Window controls">
-          <button
-            type="button"
-            class="win-btn"
-            title="Minimize"
-            aria-label="Minimize window"
-            (click)="onMinimizeWindow()"
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-              <line x1="1" y1="6" x2="9" y2="6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="win-btn"
-            [title]="isMaximized() ? 'Restore' : 'Maximize'"
-            [attr.aria-label]="isMaximized() ? 'Restore window' : 'Maximize window'"
-            (click)="onToggleMaximize()"
-          >
-            @if (isMaximized()) {
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                <rect x="2.8" y="1" width="6.2" height="6.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.25" />
-                <rect x="1" y="2.8" width="6.2" height="6.2" rx="1" fill="var(--win-btn-bg, #1b202d)" stroke="currentColor" stroke-width="1.25" />
-              </svg>
-            } @else {
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                <rect x="1.2" y="1.2" width="7.6" height="7.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3" />
-              </svg>
-            }
-          </button>
-          <button
-            type="button"
-            class="win-btn win-close"
-            [title]="i18n.t('common.close')"
-            [attr.aria-label]="i18n.t('common.close')"
-            (click)="onCloseWindow()"
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-              <line x1="1.6" y1="1.6" x2="8.4" y2="8.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
-              <line x1="8.4" y1="1.6" x2="1.6" y2="8.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
-            </svg>
-          </button>
+          <!-- Panel collapse toggles -->
+          <div class="opt-group" role="group" aria-label="Panels">
+            <button
+              type="button"
+              class="icon-btn"
+              [attr.aria-pressed]="!store.rightDockCollapsed()"
+              [title]="i18n.t('menu.toggleRightDock')"
+              [attr.aria-label]="i18n.t('menu.toggleRightDock')"
+              (click)="store.rightDockCollapsed.update(v => !v)"
+            >
+              <app-icon name="panelCollapse" [size]="15" />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              [attr.aria-pressed]="!store.timelineCollapsed()"
+              [title]="i18n.t('menu.toggleTimeline')"
+              [attr.aria-label]="i18n.t('menu.toggleTimeline')"
+              (click)="store.timelineCollapsed.update(v => !v)"
+            >
+              <app-icon name="panelCollapse" [size]="15" class="rotate-timeline-icon" />
+            </button>
+          </div>
         </div>
       }
     </header>
@@ -1047,16 +1021,39 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
       z-index: 20;
     }
 
-    /* ========== UNIFIED SINGLE-ROW TOP BAR ========== */
-    .top-bar {
-      block-size: 40px;
+    /* ========== TWO-ROW TOP BAR (TITLEBAR + OPTIONS ROW) ========== */
+    .topbar-shell {
+      display: flex;
+      flex-direction: column;
       background: var(--bg-panel);
-      border-block-end: 1px solid var(--border-subtle);
+      user-select: none;
+    }
+
+    .title-bar {
+      block-size: 36px;
       display: flex;
       align-items: center;
       padding-inline: 8px 10px;
       gap: 6px;
-      user-select: none;
+      border-block-end: 1px solid var(--border-subtle);
+      cursor: default;
+    }
+
+    .options-bar {
+      block-size: 34px;
+      display: flex;
+      align-items: center;
+      padding-inline: 8px 10px;
+      gap: 6px;
+      background: color-mix(in srgb, var(--bg-panel) 58%, var(--bg-app));
+      border-block-end: 1px solid var(--border-subtle);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .options-spacer {
+      flex: 1 1 8px;
+      min-inline-size: 8px;
     }
 
     .brand-icon-btn,
@@ -1191,9 +1188,9 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
     }
 
     .window-drag-region {
-      flex: 1 1 8px;
+      flex: 1 1 24px;
       align-self: stretch;
-      min-inline-size: 8px;
+      min-inline-size: 24px;
     }
 
     /* Circular window controls */
@@ -1269,7 +1266,8 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
       padding: 2px 6px;
       font-size: 12.5px;
       font-weight: 500;
-      inline-size: 104px;
+      inline-size: 124px;
+      text-align: center;
       color: var(--text-primary);
     }
 
@@ -1283,6 +1281,7 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
     .project-name-input:focus {
       border-color: var(--accent);
       background: var(--bg-input);
+      text-align: left;
       outline: none;
     }
 
@@ -1308,13 +1307,6 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
       white-space: nowrap;
     }
 
-    /* Inline tool options */
-    .center-toolbar {
-      flex-shrink: 1;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-
     .sep {
       display: inline-block;
       width: 0;
@@ -1332,8 +1324,8 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
     }
 
     .icon-btn {
-      min-inline-size: 28px;
-      min-block-size: 28px;
+      min-inline-size: 26px;
+      min-block-size: 26px;
       border-radius: 5px;
       border: 1px solid transparent;
       background: transparent;
@@ -1506,8 +1498,7 @@ const TILED_CYCLE: readonly TiledMode[] = ['none', 'x', 'y', 'both'];
       color: var(--text-muted);
     }
 
-    /* Right zoom + shortcuts + utilities */
-    .right-actions,
+    /* Right utility action */
     .quick-utility-actions {
       flex-shrink: 0;
     }
@@ -1685,6 +1676,9 @@ export class TopbarComponent implements AfterViewInit {
   readonly onCreateComponent = (): void => {
     this.store.createComponentFromSelectionOrLayer();
   };
+  readonly onAddAnimation = (): void => {
+    this.store.addAnimation();
+  };
   readonly onAddFrame = (): void => this.store.addFrame(false);
   readonly onDuplicateFrame = (): void => this.store.addFrame(true);
   readonly onAddLayer = (): void => this.store.addLayer();
@@ -1768,11 +1762,24 @@ export class TopbarComponent implements AfterViewInit {
     }
   }
 
+  private isInteractiveTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    return Boolean(
+      target.closest('button, input, select, textarea, a, [role="menuitem"], [popover]')
+    );
+  }
+
   onDragRegionMouseDown(ev: MouseEvent): void {
     if (!this.isTauri || ev.button !== 0 || ev.detail >= 2) return;
+    if (this.isInteractiveTarget(ev.target)) return;
     void import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
       getCurrentWindow().startDragging()
     );
+  }
+
+  onTitlebarDoubleClick(ev: MouseEvent): void {
+    if (this.isInteractiveTarget(ev.target)) return;
+    this.onToggleMaximize();
   }
 
   onMinimizeWindow(): void {

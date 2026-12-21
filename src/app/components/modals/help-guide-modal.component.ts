@@ -436,15 +436,24 @@ const EN_HELP_SECTIONS: readonly HelpSection[] = [
     shortTitle: 'Animation & Timeline',
     icon: 'play',
     intro:
-      'The Layers × Frames matrix lets you animate with clarity using onion skinning, animation tags, drag-and-drop reordering, linked cels, and batch range actions.',
+      'Each animation clip (Idle, Walk, Jump, Attack) holds its own independent list of frames while sharing project layers, palette, and components. Use onion skinning, thumbnails, drag-and-drop reordering, linked cels, and batch range actions.',
     cards: [
       {
-        title: 'Layers × Frames Matrix, FPS & Drag Reorder',
+        title: 'Animation Clips Strip & Per-Animation Playback',
+        summary: 'Switch, create, edit, duplicate, delete, or drag-reorder animations cleanly.',
+        details: [
+          'Every animation starts at Frame 1 with its own name, color, and playback mode (Forward, Ping-Pong, or Reverse).',
+          'Double-click any animation tab (or click its edit button) to rename it, change its color, or adjust its playback mode.',
+          'Use the batch bar to copy or move selected frames from one animation to another.',
+        ],
+      },
+      {
+        title: 'Layers × Frames Matrix, Thumbnails & FPS',
         summary: 'Click any cel to focus both layer and frame, or drag headers to reorder.',
         details: [
-          'Drag frame column headers left or right to reorder frames while automatically keeping tags aligned.',
-          'Edit per-frame duration in milliseconds, inspect approximate FPS, or apply one duration to all frames.',
-          'Choose Forward, Ping-Pong, or Reverse playback modes.',
+          'Toggle Thumbnails to preview pixelated frame artwork directly in each column header.',
+          'Drag frame column headers left or right to reorder frames inside the active animation.',
+          'Edit per-frame duration in milliseconds, inspect approximate FPS, or apply one duration to all frames in the active animation.',
         ],
         shortcuts: [
           { keys: 'Enter', label: 'Play / Pause' },
@@ -452,11 +461,10 @@ const EN_HELP_SECTIONS: readonly HelpSection[] = [
         ],
       },
       {
-        title: 'Onion Skinning & Animation Tags',
-        summary: 'Track motion arcs and organize multiple character states in one file.',
+        title: 'Onion Skinning',
+        summary: 'Track motion arcs within the active animation.',
         details: [
           'Configure previous/next onion skin frame counts, opacity, front/behind layering, and loop wrap.',
-          'Create colored Tags (Idle, Run, Jump, Attack) to loop specific frame ranges and export them individually.',
         ],
       },
       {
@@ -657,7 +665,7 @@ const EN_HELP_SECTIONS: readonly HelpSection[] = [
         summary: 'Integer-scaled sheets paired with full engine-ready JSON.',
         details: [
           'Export horizontal strips, vertical strips, or compact grids at integer scales (1×, 2×, 4×…) with optional padding.',
-          'Enable Include Metadata to embed scaled pivot, 9-slices, animation tags, frame durations, hitboxes, hurtboxes, and sockets directly into the JSON.',
+          'Enable Include Metadata to embed scaled pivot, 9-slices, animation ranges (with playback direction), frame durations, hitboxes, hurtboxes, and sockets directly into the JSON.',
         ],
       },
       {
@@ -669,10 +677,10 @@ const EN_HELP_SECTIONS: readonly HelpSection[] = [
         ],
       },
       {
-        title: 'Split Export by Tags or Visible Layers',
+        title: 'Split Export by Animations or Visible Layers',
         summary: 'Batch-export clean packs without manual cropping.',
         details: [
-          'Split by Animation Tags exports separate files for each tag (Idle, Walk, Attack).',
+          'Split by Animations exports separate files for each animation clip (Idle, Walk, Attack).',
           'Split by Visible Pixel Layers exports each visible pixel layer independently for paper-doll equipment systems.',
         ],
       },
@@ -680,8 +688,8 @@ const EN_HELP_SECTIONS: readonly HelpSection[] = [
     workflowTitle: 'From canvas to game engine in 3 steps',
     workflowSteps: [
       'Select the Game Metadata tool (K), place the Pivot at the character feet, and draw Hitboxes, Hurtboxes, and Sockets on active attack frames.',
-      'Ensure every animation state is labeled with a Timeline Tag.',
-      'Open Export, choose Sprite Sheet (PNG + JSON) with Include Metadata checked (and Split by Tags if your engine loads one sheet per state).',
+      'Organize each character state into its own Animation clip in the timeline.',
+      'Open Export, choose Sprite Sheet (PNG + JSON) with Include Metadata checked (and Split by Animations if your engine loads one sheet per state).',
     ],
     tips: [
       'Export at 1× scale for game engines to minimize texture memory, and 4×–8× for crisp GIF previews online.',
@@ -1006,15 +1014,24 @@ const ES_HELP_SECTIONS: readonly HelpSection[] = [
     shortTitle: 'Animación y Timeline',
     icon: 'play',
     intro:
-      'La línea de tiempo matricial cruza capas y fotogramas para que animes con claridad total, combinando papel cebolla, etiquetas de estado, drag & drop, celdas enlazadas y acciones en lote.',
+      'Cada clip de animación (Idle, Walk, Jump, Attack) tiene su propia lista independiente de fotogramas compartiendo capas, paleta y componentes. Combina papel cebolla, miniaturas, drag & drop, celdas enlazadas y acciones en lote.',
     cards: [
       {
-        title: 'Matriz Capas × Fotogramas, FPS y Drag & Drop',
+        title: 'Tira de Animaciones y Reproducción por Clip',
+        summary: 'Cambia, crea, edita, duplica, elimina o reordena animaciones arrastrándolas.',
+        details: [
+          'Cada animación empieza en F1 con su propio nombre, color y modo de reproducción (Adelante, Ping-Pong o Reversa).',
+          'Haz doble clic en cualquier pestaña (o pulsa el icono de editar) para renombrarla, cambiar su color o su dirección.',
+          'Usa la barra de lote para copiar o mover fotogramas seleccionados entre animaciones.',
+        ],
+      },
+      {
+        title: 'Matriz Capas × Fotogramas, Miniaturas y FPS',
         summary: 'Edita cada celda individualmente y reorganiza el ritmo arrastrando encabezados.',
         details: [
-          'Reordena fotogramas arrastrando sus cabeceras (drag & drop) manteniendo las etiquetas sincronizadas.',
-          'Ajusta la duración en milisegundos por fotograma, consulta el FPS aproximado o aplica la duración a todos.',
-          'Alterna entre reproducción Adelante, Ping-Pong y Reversa.',
+          'Activa Miniaturas para previsualizar el sprite en la cabecera de cada fotograma.',
+          'Reordena fotogramas arrastrando sus cabeceras dentro de la animación activa.',
+          'Ajusta la duración en milisegundos por fotograma, consulta el FPS aproximado o aplica la duración a todos los fotogramas de la animación.',
         ],
         shortcuts: [
           { keys: 'Enter', label: 'Reproducir / Pausar' },
@@ -1022,11 +1039,10 @@ const ES_HELP_SECTIONS: readonly HelpSection[] = [
         ],
       },
       {
-        title: 'Papel cebolla (Onion Skin) y Etiquetas (Tags)',
-        summary: 'Superpone fotogramas vecinos y organiza todos los estados de tu personaje.',
+        title: 'Papel cebolla (Onion Skin)',
+        summary: 'Superpone fotogramas vecinos dentro de la animación activa.',
         details: [
           'Configura cuántos fotogramas anteriores/siguientes ver, su opacidad, posición encima/detrás y bucle.',
-          'Define rangos con nombre y color (Idle, Run, Jump, Attack) para reproducir en bucle y exportar animaciones separadas.',
         ],
       },
       {
@@ -1048,7 +1064,7 @@ const ES_HELP_SECTIONS: readonly HelpSection[] = [
     ],
     workflowTitle: 'Crear un ciclo de personaje con múltiples estados',
     workflowSteps: [
-      'Crea etiquetas en la línea de tiempo para Idle, Walk y Attack.',
+      'Crea una animación independiente para cada estado (Idle, Walk, Attack).',
       'Enlaza las celdas estáticas (fondo o torso) para evitar duplicar trabajo.',
       'Activa Papel cebolla, ajusta las duraciones clave e invierte rangos duplicados para bucles suaves.',
     ],
@@ -1227,7 +1243,7 @@ const ES_HELP_SECTIONS: readonly HelpSection[] = [
         summary: 'Hoja de sprites escalada por enteros con manifiesto JSON completo.',
         details: [
           'Exporta tiras horizontales, verticales o cuadrículas compactas a escala entera (1×, 2×, 4×…).',
-          'Activa Incluir metadatos para incrustar pivote, 9-slices, etiquetas, duraciones, hitboxes, hurtboxes y sockets escalados en el JSON.',
+          'Activa Incluir metadatos para incrustar pivote, 9-slices, rangos y dirección de cada animación, duraciones, hitboxes, hurtboxes y sockets escalados en el JSON.',
         ],
       },
       {
@@ -1239,10 +1255,10 @@ const ES_HELP_SECTIONS: readonly HelpSection[] = [
         ],
       },
       {
-        title: 'Exportación separada por Etiquetas y por Capas',
+        title: 'Exportación separada por Animaciones y por Capas',
         summary: 'Automatiza paquetes listos para el sistema de recursos de tu juego.',
         details: [
-          'Separar por etiquetas exporta archivos independientes por cada animación (Idle, Walk, Attack).',
+          'Separar por animaciones exporta archivos independientes por cada clip (Idle, Walk, Attack).',
           'Separar por capas exporta cada capa de píxeles visible por separado para equipamiento intercambiable.',
         ],
       },
@@ -1250,8 +1266,8 @@ const ES_HELP_SECTIONS: readonly HelpSection[] = [
     workflowTitle: 'Del lienzo a tu motor de videojuegos en 3 pasos',
     workflowSteps: [
       'Activa Metadatos (K), coloca el Pivote en los pies y dibuja Hitboxes, Hurtboxes y Sockets en los fotogramas clave.',
-      'Verifica que todas tus animaciones tengan Etiquetas en la línea de tiempo.',
-      'Abre Exportar, elige Sprite Sheet (PNG + JSON) con Incluir metadatos activado (y Separar por etiquetas si tu motor usa una hoja por estado).',
+      'Organiza cada estado en su propia Animación dentro de la línea de tiempo.',
+      'Abre Exportar, elige Sprite Sheet (PNG + JSON) con Incluir metadatos activado (y Separar por animaciones si tu motor usa una hoja por estado).',
     ],
     tips: [
       'Exporta a escala 1× para motores de videojuegos y a 4× u 8× para compartir GIFs nítidos en redes.',

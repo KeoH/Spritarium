@@ -66,6 +66,10 @@ describe('FileIoService (Tauri runtime)', () => {
       saved: true,
       filePath: '/tmp/saved.spritarium.json',
     });
+    expect(saveMock).toHaveBeenLastCalledWith({
+      defaultPath: 'Hero.spritarium.json',
+      filters: [{ name: 'Proyecto Spritarium', extensions: ['json', 'spritarium'] }],
+    });
     expect(writeTextFileMock).toHaveBeenCalledWith(
       '/tmp/saved.spritarium.json',
       expect.any(String)
@@ -78,12 +82,22 @@ describe('FileIoService (Tauri runtime)', () => {
 
     openMock.mockResolvedValueOnce(null);
     expect(await service.openProjectFile()).toBeNull();
+    expect(openMock).toHaveBeenLastCalledWith({
+      multiple: false,
+      filters: [{ name: 'Proyecto Spritarium', extensions: ['spritarium', 'json'] }],
+    });
 
     openMock.mockResolvedValueOnce('/tmp/disk.spritarium.json');
     readTextFileMock.mockResolvedValueOnce(json);
     const opened = await service.openProjectFile();
     expect(opened?.filePath).toBe('/tmp/disk.spritarium.json');
     expect(opened?.project.name).toBe('DiskProj');
+
+    openMock.mockResolvedValueOnce('/tmp/chr_paco.spritarium');
+    readTextFileMock.mockResolvedValueOnce(json);
+    const openedSpritarium = await service.openProjectFile();
+    expect(openedSpritarium?.filePath).toBe('/tmp/chr_paco.spritarium');
+    expect(openedSpritarium?.project.name).toBe('DiskProj');
 
     invokeMock.mockResolvedValueOnce(json);
     const direct = await service.openProjectFromPath('/tmp/disk.spritarium.json');
@@ -108,7 +122,6 @@ describe('FileIoService (Tauri runtime)', () => {
 
   it('exports single and batch assets to disk in Tauri runtime', async () => {
     const proj = createBlankProject('TauriHero', 8, 8);
-    proj.tags.push({ id: 't1', name: 'Idle', color: '#22c55e', fromFrame: 0, toFrame: 0 });
 
     // Single spritesheet cancelled
     saveMock.mockResolvedValueOnce(null);
@@ -119,7 +132,7 @@ describe('FileIoService (Tauri runtime)', () => {
         scale: 1,
         padding: 0,
         includeJson: true,
-        tagId: null,
+        animationId: null,
       })
     ).toBe(false);
 
@@ -134,7 +147,7 @@ describe('FileIoService (Tauri runtime)', () => {
         scale: 1,
         padding: 0,
         includeJson: true,
-        tagId: null,
+        animationId: null,
       })
     ).toBe(true);
     expect(writeFileMock).toHaveBeenCalledWith('/tmp/out/sheet.png', expect.any(Uint8Array));
@@ -149,11 +162,11 @@ describe('FileIoService (Tauri runtime)', () => {
         scale: 1,
         padding: 0,
         includeJson: false,
-        tagId: null,
+        animationId: null,
       })
     ).toBe(false);
 
-    // Batch spritesheet splitByTag writes PNG + JSON into chosen directory
+    // Batch spritesheet splitByAnimation writes PNG + JSON into chosen directory
     openMock.mockResolvedValueOnce('/tmp/batch/');
     expect(
       await service.exportAsset(proj, 0, {
@@ -162,8 +175,8 @@ describe('FileIoService (Tauri runtime)', () => {
         scale: 1,
         padding: 0,
         includeJson: true,
-        tagId: null,
-        splitByTag: true,
+        animationId: null,
+        splitByAnimation: true,
       })
     ).toBe(true);
     expect(writeFileMock).toHaveBeenCalledWith(

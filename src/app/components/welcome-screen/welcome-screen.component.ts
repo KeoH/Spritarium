@@ -164,9 +164,9 @@ const DEFAULT_VISIBLE_RECENTS = 10;
                 <p class="empty-primary">{{ i18n.t('welcome.noRecent') }}</p>
                 <p class="empty-hint">
                   @if (i18n.language() === 'es') {
-                    Crea un nuevo lienzo o abre un archivo <code>.spritarium.json</code> para empezar.
+                    Crea un nuevo lienzo o abre un archivo <code>.spritarium</code> o <code>.spritarium.json</code> para empezar.
                   } @else {
-                    Create a new canvas or open a <code>.spritarium.json</code> file to get started.
+                    Create a new canvas or open a <code>.spritarium</code> or <code>.spritarium.json</code> file to get started.
                   }
                 </p>
               </div>

@@ -47,13 +47,13 @@ describe('EditorStoreService Phase 2A Integration', () => {
     expect(entries.map((e) => e.index)).toEqual([0, 1, 2, 3]);
     expect(entries[3].current).toBe(true);
     expect(store.project().layers).toHaveLength(3);
-    expect(store.project().frames).toHaveLength(2);
+    expect(store.activeFrames()).toHaveLength(2);
 
     // Jump back to index 1 (after Capa A, before Capa B and Frame 2)
     store.jumpToHistory(1);
     expect(store.historyEntries()[1].current).toBe(true);
     expect(store.project().layers).toHaveLength(2);
-    expect(store.project().frames).toHaveLength(1);
+    expect(store.activeFrames()).toHaveLength(1);
     expect(store.canUndo()).toBe(true);
     expect(store.canRedo()).toBe(true);
 
@@ -61,7 +61,7 @@ describe('EditorStoreService Phase 2A Integration', () => {
     store.jumpToHistory(3);
     expect(store.historyEntries()[3].current).toBe(true);
     expect(store.project().layers).toHaveLength(3);
-    expect(store.project().frames).toHaveLength(2);
+    expect(store.activeFrames()).toHaveLength(2);
 
     // Verify 100-step cap
     for (let i = 0; i < 110; i++) {
@@ -158,7 +158,7 @@ describe('EditorStoreService Phase 2A Integration', () => {
 
     // Verify recolor happened in frame cels AND animated component frame 1
     const bodyLayerId = store.project().layers[1].id;
-    const frame0Body = store.project().frames[0].cels[bodyLayerId];
+    const frame0Body = store.activeFrames()[0].cels[bodyLayerId];
     let foundRecolored = false;
     for (let i = 0; i < frame0Body.length; i += 4) {
       if (
@@ -239,7 +239,7 @@ describe('EditorStoreService Phase 2A Integration', () => {
     expect(afterTopOrder[1]).toBe(beforeTopOrder[0]);
 
     // Composite frame via advanced engine
-    setPixel(store.project().frames[0].cels[baseLayerId], 4, 4, 0, 0, { r: 200, g: 100, b: 50, a: 255 });
+    setPixel(store.activeFrames()[0].cels[baseLayerId], 4, 4, 0, 0, { r: 200, g: 100, b: 50, a: 255 });
     const composed = store.compositeProjectFrame(0);
     expect(getPixel(composed, 4, 4, 0, 0)).toEqual({ r: 200, g: 100, b: 50, a: 255 });
   });
@@ -249,49 +249,49 @@ describe('EditorStoreService Phase 2A Integration', () => {
     const layerId = store.project().layers[0].id;
     store.addFrame(false);
     store.addFrame(false);
-    expect(store.project().frames).toHaveLength(3);
+    expect(store.activeFrames()).toHaveLength(3);
 
     // Paint pixel on frame 0 and link frames [0, 1, 2]
     const green = hexToRgba('#00ff00');
-    setPixel(store.project().frames[0].cels[layerId], 4, 4, 1, 1, green);
+    setPixel(store.activeFrames()[0].cels[layerId], 4, 4, 1, 1, green);
     const linkId = store.linkCels(layerId, [0, 1, 2]);
     expect(linkId).not.toBeNull();
-    expect(getPixel(store.project().frames[1].cels[layerId], 4, 4, 1, 1)).toEqual(green);
-    expect(getPixel(store.project().frames[2].cels[layerId], 4, 4, 1, 1)).toEqual(green);
+    expect(getPixel(store.activeFrames()[1].cels[layerId], 4, 4, 1, 1)).toEqual(green);
+    expect(getPixel(store.activeFrames()[2].cels[layerId], 4, 4, 1, 1)).toEqual(green);
 
     // Modify frame 1 and syncLinkedCel -> updates frame 0 and 2
     const white = hexToRgba('#ffffff');
-    setPixel(store.project().frames[1].cels[layerId], 4, 4, 2, 2, white);
+    setPixel(store.activeFrames()[1].cels[layerId], 4, 4, 2, 2, white);
     store.syncLinkedCel(layerId, 1);
-    expect(getPixel(store.project().frames[0].cels[layerId], 4, 4, 2, 2)).toEqual(white);
-    expect(getPixel(store.project().frames[2].cels[layerId], 4, 4, 2, 2)).toEqual(white);
+    expect(getPixel(store.activeFrames()[0].cels[layerId], 4, 4, 2, 2)).toEqual(white);
+    expect(getPixel(store.activeFrames()[2].cels[layerId], 4, 4, 2, 2)).toEqual(white);
 
     // Unlink frame 2 -> clearing frame 0 does NOT clear frame 2
     store.unlinkCel(layerId, 2);
     store.clearCel(0, layerId);
-    expect(getPixel(store.project().frames[1].cels[layerId], 4, 4, 2, 2)?.a).toBe(0);
-    expect(getPixel(store.project().frames[2].cels[layerId], 4, 4, 2, 2)).toEqual(white);
+    expect(getPixel(store.activeFrames()[1].cels[layerId], 4, 4, 2, 2)?.a).toBe(0);
+    expect(getPixel(store.activeFrames()[2].cels[layerId], 4, 4, 2, 2)).toEqual(white);
 
     // Batch timeline ops: durations, reverse, duplicate range, reorder, clearCelRange
     store.setFrameDuration(0, 100);
     store.setFrameDuration(1, 200);
     store.setFrameDuration(2, 300);
     store.scaleFrameDurations(0, 2, 0.5);
-    expect(store.project().frames.map((f) => f.durationMs)).toEqual([50, 100, 150]);
+    expect(store.activeFrames().map((f) => f.durationMs)).toEqual([50, 100, 150]);
 
-    const idsBeforeReverse = store.project().frames.map((f) => f.id);
+    const idsBeforeReverse = store.activeFrames().map((f) => f.id);
     store.reverseFrameRange(0, 2);
-    expect(store.project().frames.map((f) => f.id)).toEqual([...idsBeforeReverse].reverse());
+    expect(store.activeFrames().map((f) => f.id)).toEqual([...idsBeforeReverse].reverse());
 
     store.duplicateFrameRange(0, 1);
-    expect(store.project().frames).toHaveLength(5);
+    expect(store.activeFrames()).toHaveLength(5);
 
-    const movedId = store.project().frames[0].id;
+    const movedId = store.activeFrames()[0].id;
     store.reorderFrame(0, 3);
-    expect(store.project().frames[3].id).toBe(movedId);
+    expect(store.activeFrames()[3].id).toBe(movedId);
 
     store.clearCelRange(layerId, 0, 4);
-    for (const f of store.project().frames) {
+    for (const f of store.activeFrames()) {
       expect(getPixel(f.cels[layerId], 4, 4, 2, 2)?.a).toBe(0);
     }
   });
@@ -566,11 +566,11 @@ describe('EditorStoreService Phase 2A Integration', () => {
     // Paint pixel on layer 0, duplicate it, move, mergeLayerDown
     const red = hexToRgba('#ff0000');
     const green = hexToRgba('#00ff00');
-    setPixel(store.project().frames[0].cels[l0], 8, 8, 0, 0, red);
+    setPixel(store.activeFrames()[0].cels[l0], 8, 8, 0, 0, red);
     store.duplicateLayer(l0);
     expect(store.project().layers).toHaveLength(2);
     const lCopy = store.activeLayerId();
-    expect(getPixel(store.project().frames[0].cels[lCopy], 8, 8, 0, 0)).toEqual(red);
+    expect(getPixel(store.activeFrames()[0].cels[lCopy], 8, 8, 0, 0)).toEqual(red);
 
     // Also attach a component instance on lCopy so mergeLayerDown bakes it
     const comp = store.createBlankComponent('Badge', 2, 2);
@@ -603,28 +603,29 @@ describe('EditorStoreService Phase 2A Integration', () => {
     store.mergeLayerDown(lCopy);
     expect(store.project().layers).toHaveLength(1);
     expect(store.activeLayerId()).toBe(l0);
-    expect(getPixel(store.project().frames[0].cels[l0], 8, 8, 3, 3)).toEqual(green);
-    expect(store.project().frames[0].instances).toHaveLength(0);
+    expect(getPixel(store.activeFrames()[0].cels[l0], 8, 8, 3, 3)).toEqual(green);
+    expect(store.activeFrames()[0].instances).toHaveLength(0);
   });
 
-  it('covers frame navigation, deletion, move, duration, tags, and RAF playback modes', () => {
+  it('covers frame navigation, deletion, move, duration, independent animations, and RAF playback modes', () => {
     store.newProject('Play_Test', 8, 8);
-    // Cannot delete last frame
+    // Cannot delete last frame or last animation
     store.deleteFrame(0);
-    expect(store.project().frames).toHaveLength(1);
+    expect(store.activeFrames()).toHaveLength(1);
+    expect(store.deleteAnimation(store.activeAnimationId())).toBe(false);
 
     store.addFrame(false);
     store.addFrame(false);
-    expect(store.project().frames).toHaveLength(3);
+    expect(store.activeFrames()).toHaveLength(3);
 
     store.applyDurationToAllFrames(100);
-    expect(store.project().frames.map((f) => f.durationMs)).toEqual([100, 100, 100]);
+    expect(store.activeFrames().map((f) => f.durationMs)).toEqual([100, 100, 100]);
 
-    const id0 = store.project().frames[0].id;
+    const id0 = store.activeFrames()[0].id;
     store.moveFrame(0, 'right');
-    expect(store.project().frames[1].id).toBe(id0);
+    expect(store.activeFrames()[1].id).toBe(id0);
     store.moveFrame(1, 'left');
-    expect(store.project().frames[0].id).toBe(id0);
+    expect(store.activeFrames()[0].id).toBe(id0);
 
     store.selectFrame(99);
     expect(store.activeFrameIndex()).toBe(2);
@@ -635,15 +636,6 @@ describe('EditorStoreService Phase 2A Integration', () => {
     expect(store.activeFrameIndex()).toBe(1);
     store.stepFrame(-2);
     expect(store.activeFrameIndex()).toBe(2);
-
-    // Tags
-    store.addTag('Idle', 0, 1, '#22c55e');
-    const tagId = store.project().tags[0].id;
-    store.toggleActiveTag(tagId);
-    expect(store.activeTagId()).toBe(tagId);
-    expect(store.activeFrameIndex()).toBe(0);
-    store.toggleActiveTag(tagId);
-    expect(store.activeTagId()).toBeNull();
 
     // Playback with mocked requestAnimationFrame & performance.now
     let now = 0;
@@ -662,7 +654,7 @@ describe('EditorStoreService Phase 2A Integration', () => {
     };
 
     // Forward mode
-    store.playbackMode.set('forward');
+    store.setPlaybackMode('forward');
     store.selectFrame(0);
     store.togglePlayback();
     expect(store.isPlaying()).toBe(true);
@@ -674,14 +666,14 @@ describe('EditorStoreService Phase 2A Integration', () => {
     expect(store.activeFrameIndex()).toBe(0);
 
     // Reverse mode
-    store.playbackMode.set('reverse');
+    store.setPlaybackMode('reverse');
     stepRaf(120);
     expect(store.activeFrameIndex()).toBe(2);
     stepRaf(120);
     expect(store.activeFrameIndex()).toBe(1);
 
     // Ping-pong mode
-    store.playbackMode.set('pingpong');
+    store.setPlaybackMode('pingpong');
     store.selectFrame(1);
     stepRaf(120);
     expect(store.activeFrameIndex()).toBe(2);
@@ -692,22 +684,86 @@ describe('EditorStoreService Phase 2A Integration', () => {
     stepRaf(120);
     expect(store.activeFrameIndex()).toBe(1);
 
-    // Active tag bounds clamp out-of-range current frame (0..1)
-    store.toggleActiveTag(tagId);
-    store.selectFrame(2);
-    stepRaf(0);
-    expect(store.activeFrameIndex()).toBeGreaterThanOrEqual(0);
-    expect(store.activeFrameIndex()).toBeLessThanOrEqual(1);
-
     store.togglePlayback();
     expect(store.isPlaying()).toBe(false);
 
-    store.deleteTag(tagId);
-    expect(store.project().tags).toHaveLength(0);
-    expect(store.activeTagId()).toBeNull();
-
     store.deleteFrame(1);
-    expect(store.project().frames).toHaveLength(2);
+    expect(store.activeFrames()).toHaveLength(2);
+  });
+
+  it('supports animation clip CRUD, linked cel remapping on duplicate/transfer, cross-animation layer/palette ops, and undo/redo', () => {
+    store.newProject('Clips_Test', 8, 8);
+    const baseLayerId = store.project().layers[0].id;
+    const idleId = store.activeAnimationId();
+    const red = hexToRgba('#ff0000');
+    const blue = hexToRgba('#0000ff');
+
+    // Paint frame 0 of Idle and link with frame 1
+    store.addFrame(false);
+    setPixel(store.activeFrames()[0].cels[baseLayerId], 8, 8, 1, 1, red);
+    const origLinkId = store.linkCels(baseLayerId, [0, 1])!;
+    expect(origLinkId).toBeTruthy();
+
+    // Create a second animation by copying current frame
+    const jump = store.addAnimation({
+      name: 'Jump',
+      color: '#ffb347',
+      playbackMode: 'pingpong',
+      duplicateCurrentFrame: true,
+    });
+    expect(store.project().animations).toHaveLength(2);
+    expect(store.activeAnimationId()).toBe(jump.id);
+    expect(store.playbackMode()).toBe('pingpong');
+    expect(getPixel(store.activeFrames()[0].cels[baseLayerId], 8, 8, 1, 1)).toEqual(red);
+
+    // Update animation metadata
+    expect(store.updateAnimation(jump.id, { name: 'Leap', color: '#5c9dff', playbackMode: 'reverse' })).toBe(true);
+    expect(store.activeAnimation().name).toBe('Leap');
+    expect(store.playbackMode()).toBe('reverse');
+
+    // Duplicate Idle -> cloned frames stay linked internally with a NEW linkId
+    const idleCopy = store.duplicateAnimation(idleId)!;
+    expect(store.project().animations).toHaveLength(3);
+    const copyLink0 = idleCopy.frames[0].celLinks?.[baseLayerId];
+    const copyLink1 = idleCopy.frames[1].celLinks?.[baseLayerId];
+    expect(copyLink0).toBeTruthy();
+    expect(copyLink0).toBe(copyLink1);
+    expect(copyLink0).not.toBe(origLinkId);
+
+    // Editing copy does NOT modify original Idle
+    setPixel(idleCopy.frames[0].cels[baseLayerId], 8, 8, 2, 2, blue);
+    store.syncLinkedCel(baseLayerId, 0);
+    expect(getPixel(idleCopy.frames[1].cels[baseLayerId], 8, 8, 2, 2)).toEqual(blue);
+    expect(getPixel(store.project().animations[0].frames[0].cels[baseLayerId], 8, 8, 2, 2)?.a).toBe(0);
+
+    // Reorder animations
+    const beforeIds = store.project().animations.map((a) => a.id);
+    store.reorderAnimation(0, 2);
+    expect(store.project().animations[2].id).toBe(beforeIds[0]);
+
+    // Transfer frames: refuse moving all frames out of source
+    store.selectAnimation(jump.id);
+    expect(store.transferFramesToAnimation(0, 0, idleId, true)).toBe(false);
+    // Copy works
+    expect(store.transferFramesToAnimation(0, 0, idleId, false)).toBe(true);
+    const idleAfterCopy = store.project().animations.find((a) => a.id === idleId)!;
+    expect(idleAfterCopy.frames).toHaveLength(3);
+
+    // Project-wide addLayer propagates to every animation
+    store.addLayer('FX');
+    const fxId = store.activeLayerId();
+    for (const anim of store.project().animations) {
+      for (const f of anim.frames) {
+        expect(f.cels[fxId]).toBeInstanceOf(Uint8ClampedArray);
+      }
+    }
+
+    // Delete animation & undo restores it and activeAnimationId
+    expect(store.deleteAnimation(jump.id)).toBe(true);
+    expect(store.project().animations.some((a) => a.id === jump.id)).toBe(false);
+    store.undo();
+    expect(store.project().animations.some((a) => a.id === jump.id)).toBe(true);
+    expect(store.activeAnimationId()).toBe(jump.id);
   });
 
   it('covers liftSelection, flipSelection, component CRUD, rasterizeInstance, and reference snapshot', () => {
@@ -719,15 +775,15 @@ describe('EditorStoreService Phase 2A Integration', () => {
     // Empty layer cannot create component
     expect(store.createComponentFromSelectionOrLayer('Empty')).toBeNull();
 
-    setPixel(store.project().frames[0].cels[layerId], 8, 8, 0, 0, red);
-    setPixel(store.project().frames[0].cels[layerId], 8, 8, 1, 0, blue);
+    setPixel(store.activeFrames()[0].cels[layerId], 8, 8, 0, 0, red);
+    setPixel(store.activeFrames()[0].cels[layerId], 8, 8, 1, 0, blue);
 
     // Flip whole layer horizontally and vertically
     store.flipSelection('h');
-    expect(getPixel(store.project().frames[0].cels[layerId], 8, 8, 7, 0)).toEqual(red);
-    expect(getPixel(store.project().frames[0].cels[layerId], 8, 8, 6, 0)).toEqual(blue);
+    expect(getPixel(store.activeFrames()[0].cels[layerId], 8, 8, 7, 0)).toEqual(red);
+    expect(getPixel(store.activeFrames()[0].cels[layerId], 8, 8, 6, 0)).toEqual(blue);
     store.flipSelection('v');
-    expect(getPixel(store.project().frames[0].cels[layerId], 8, 8, 7, 7)).toEqual(red);
+    expect(getPixel(store.activeFrames()[0].cels[layerId], 8, 8, 7, 7)).toEqual(red);
     // Flip back to top-left
     store.flipSelection('h');
     store.flipSelection('v');

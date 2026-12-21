@@ -144,66 +144,78 @@ function makeRichV2Project(): SpriteProject {
         ],
       },
     ],
-    frames: [
+    animations: [
       {
-        id: 'f_0',
-        durationMs: 100,
-        cels: {
-          l_base: celL1F0,
-          l_shade: celL2F0,
-        },
-        celLinks: { l_base: 'link_body' },
-        instances: [
+        id: 'anim_idle',
+        name: 'Idle Pose',
+        color: '#22c55e',
+        playbackMode: 'pingpong',
+        frames: [
           {
-            id: 'inst_0',
-            componentId: 'comp_spark',
-            layerId: 'l_base',
-            x: 5,
-            y: 5,
-            flipX: false,
-            flipY: true,
-            opacity: 0.9,
-            frameOffset: 1,
-            animated: true,
+            id: 'f_0',
+            durationMs: 100,
+            cels: {
+              l_base: celL1F0,
+              l_shade: celL2F0,
+            },
+            celLinks: { l_base: 'link_body' },
+            instances: [
+              {
+                id: 'inst_0',
+                componentId: 'comp_spark',
+                layerId: 'l_base',
+                x: 5,
+                y: 5,
+                flipX: false,
+                flipY: true,
+                opacity: 0.9,
+                frameOffset: 1,
+                animated: true,
+              },
+            ],
+            hitboxes: [
+              { id: 'hb_1', name: 'Sword', kind: 'hitbox', x: 4, y: 2, w: 3, h: 4, color: '#ef4444' },
+            ],
+            hurtboxes: [
+              { id: 'hu_1', name: 'Torso', kind: 'hurtbox', x: 1, y: 1, w: 4, h: 6 },
+            ],
+            sockets: [{ id: 'sk_1', name: 'Hand', x: 5, y: 3, color: '#38bdf8' }],
           },
         ],
-        hitboxes: [
-          { id: 'hb_1', name: 'Sword', kind: 'hitbox', x: 4, y: 2, w: 3, h: 4, color: '#ef4444' },
-        ],
-        hurtboxes: [
-          { id: 'hu_1', name: 'Torso', kind: 'hurtbox', x: 1, y: 1, w: 4, h: 6 },
-        ],
-        sockets: [{ id: 'sk_1', name: 'Hand', x: 5, y: 3, color: '#38bdf8' }],
       },
       {
-        id: 'f_1',
-        durationMs: 150,
-        cels: {
-          l_base: celL1F1,
-        },
-        celLinks: { l_base: 'link_body' },
-        instances: [
+        id: 'anim_walk',
+        name: 'Walk/Run',
+        color: '#3b82f6',
+        playbackMode: 'reverse',
+        frames: [
           {
-            id: 'inst_1',
-            componentId: 'comp_spark',
-            layerId: 'l_base',
-            x: 5,
-            y: 5,
-            flipX: false,
-            flipY: false,
-            opacity: 1,
-            frameOffset: 0,
-            animated: false,
+            id: 'f_1',
+            durationMs: 150,
+            cels: {
+              l_base: celL1F1,
+            },
+            celLinks: { l_base: 'link_body' },
+            instances: [
+              {
+                id: 'inst_1',
+                componentId: 'comp_spark',
+                layerId: 'l_base',
+                x: 5,
+                y: 5,
+                flipX: false,
+                flipY: false,
+                opacity: 1,
+                frameOffset: 0,
+                animated: false,
+              },
+            ],
+            hitboxes: [],
+            hurtboxes: [],
+            sockets: [],
           },
         ],
-        hitboxes: [],
-        hurtboxes: [],
-        sockets: [],
       },
-    ],
-    tags: [
-      { id: 'tag_idle', name: 'Idle Pose', color: '#22c55e', fromFrame: 0, toFrame: 0 },
-      { id: 'tag_walk', name: 'Walk/Run', color: '#3b82f6', fromFrame: 1, toFrame: 1 },
     ],
     references: [],
   };
@@ -294,20 +306,64 @@ describe('FileIoService', () => {
       expect(Array.from(proj.components[0].pixels)).toEqual(Array.from(compPixels));
       expect(Array.from(proj.components[0].frames![0].pixels)).toEqual(Array.from(compPixels));
 
-      // Frame defaults
-      expect(Array.from(proj.frames[0].cels['l1'])).toEqual(Array.from(celPixels));
-      expect(proj.frames[0].hitboxes).toEqual([]);
-      expect(proj.frames[0].hurtboxes).toEqual([]);
-      expect(proj.frames[0].sockets).toEqual([]);
+      // Migrated into 1 default Idle animation
+      expect(proj.animations).toHaveLength(1);
+      expect(proj.animations[0].name).toBe('Idle');
+      expect(proj.animations[0].playbackMode).toBe('forward');
+      expect(Array.from(proj.animations[0].frames[0].cels['l1'])).toEqual(Array.from(celPixels));
+      expect(proj.animations[0].frames[0].hitboxes).toEqual([]);
+      expect(proj.animations[0].frames[0].hurtboxes).toEqual([]);
+      expect(proj.animations[0].frames[0].sockets).toEqual([]);
     });
 
-    it('serializes version 2 and roundtrips all v2 fields losslessly', () => {
+    it('migrates legacy version 2 overlapping tags and uncovered frames into independent animations', () => {
+      const f0 = bytesToB64(filledPixels(1, 1, RED));
+      const f1 = bytesToB64(filledPixels(1, 1, GREEN));
+      const f2 = bytesToB64(filledPixels(1, 1, BLUE));
+
+      const legacyV2 = JSON.stringify({
+        format: 'spritarium-project',
+        version: 2,
+        id: 'legacy_v2',
+        name: 'TaggedHero',
+        width: 1,
+        height: 1,
+        layers: [{ id: 'l1', name: 'Body', visible: true, locked: false, alphaLock: false, opacity: 1 }],
+        tags: [
+          { id: 't_a', name: 'A', color: '#22c55e', fromFrame: 0, toFrame: 1 },
+          { id: 't_b', name: 'B', color: '#3b82f6', fromFrame: 1, toFrame: 1 },
+        ],
+        references: [],
+        palette: [],
+        components: [],
+        frames: [
+          { id: 'f0', durationMs: 100, instances: [], celsB64: { l1: f0 } },
+          { id: 'f1', durationMs: 110, instances: [], celsB64: { l1: f1 } },
+          { id: 'f2', durationMs: 120, instances: [], celsB64: { l1: f2 } },
+        ],
+      });
+
+      const migrated = service.deserializeProject(legacyV2);
+      expect(migrated.animations.map((a) => a.name)).toEqual(['A', 'B', 'Otros']);
+      expect(migrated.animations[0].frames).toHaveLength(2);
+      expect(migrated.animations[1].frames).toHaveLength(1);
+      expect(migrated.animations[2].frames).toHaveLength(1);
+      // Overlapping frame 1 must NOT share the same Frame object reference or ID
+      expect(migrated.animations[1].frames[0]).not.toBe(migrated.animations[0].frames[1]);
+      expect(migrated.animations[1].frames[0].id).not.toBe(migrated.animations[0].frames[1].id);
+      expect(migrated.animations[2].frames[0].id).toBe('f2');
+    });
+
+    it('serializes version 3 and roundtrips all animation fields losslessly', () => {
       const original = makeRichV2Project();
       const raw = service.serializeProject(original);
       const parsedJson = JSON.parse(raw);
 
       expect(parsedJson.format).toBe('spritarium-project');
-      expect(parsedJson.version).toBe(2);
+      expect(parsedJson.version).toBe(3);
+      expect(parsedJson.frames).toBeUndefined();
+      expect(parsedJson.tags).toBeUndefined();
+      expect(parsedJson.animations).toHaveLength(2);
       expect(parsedJson.components[0].pixelsB64).toBe(
         parsedJson.components[0].framesB64[0].pixelsB64
       );
@@ -343,16 +399,25 @@ describe('FileIoService', () => {
         Array.from(original.components[0].frames![1].pixels)
       );
 
-      // Frame celLinks, metadata, instance frameOffset & animated
-      expect(restored.frames[0].celLinks).toEqual({ l_base: 'link_body' });
-      expect(restored.frames[0].hitboxes).toEqual(original.frames[0].hitboxes);
-      expect(restored.frames[0].hurtboxes).toEqual(original.frames[0].hurtboxes);
-      expect(restored.frames[0].sockets).toEqual(original.frames[0].sockets);
-      expect(restored.frames[0].instances[0]).toMatchObject({
+      // Animations, playback modes, celLinks, metadata, instance frameOffset & animated
+      expect(restored.animations).toHaveLength(2);
+      expect(restored.animations[0].playbackMode).toBe('pingpong');
+      expect(restored.animations[1].playbackMode).toBe('reverse');
+      expect(restored.animations[0].frames[0].celLinks).toEqual({ l_base: 'link_body' });
+      expect(restored.animations[0].frames[0].hitboxes).toEqual(
+        original.animations[0].frames[0].hitboxes
+      );
+      expect(restored.animations[0].frames[0].hurtboxes).toEqual(
+        original.animations[0].frames[0].hurtboxes
+      );
+      expect(restored.animations[0].frames[0].sockets).toEqual(
+        original.animations[0].frames[0].sockets
+      );
+      expect(restored.animations[0].frames[0].instances[0]).toMatchObject({
         frameOffset: 1,
         animated: true,
       });
-      expect(restored.frames[1].instances[0]).toMatchObject({
+      expect(restored.animations[1].frames[0].instances[0]).toMatchObject({
         frameOffset: 0,
         animated: false,
       });
@@ -378,7 +443,7 @@ describe('FileIoService', () => {
         scale: 2,
         padding: 4,
         includeJson: true,
-        tagId: null,
+        animationId: null,
         includeMetadata: true,
       };
 
@@ -393,6 +458,10 @@ describe('FileIoService', () => {
       expect(canvas.height).toBe(24);
       expect(meta.meta['scale']).toBe('2');
       expect(meta.meta['size']).toEqual({ w: 44, h: 24 });
+      expect(meta.meta['frameTags']).toEqual([
+        { name: 'Idle Pose', from: 0, to: 0, direction: 'pingpong', color: '#22c55e' },
+        { name: 'Walk/Run', from: 1, to: 1, direction: 'reverse', color: '#3b82f6' },
+      ]);
       expect(meta.meta['pivot']).toEqual({ x: 8, y: 16 });
       expect(meta.meta['slices']).toEqual([
         {
@@ -447,7 +516,7 @@ describe('FileIoService', () => {
         scale: 1,
         padding: 0,
         includeJson: true,
-        tagId: null,
+        animationId: null,
         includeMetadata: false,
       };
 
@@ -464,7 +533,7 @@ describe('FileIoService', () => {
       expect(meta.frames['Hero Knight_0']['sockets']).toBeUndefined();
     });
 
-    it('supports override.frameIndices, override.imageName, and override.onlyLayerId with advanced compositing', () => {
+    it('supports override.animationId, override.imageName, and override.onlyLayerId with advanced compositing', () => {
       const proj = makeRichV2Project();
       const options: ExportOptions = {
         format: 'spritesheet',
@@ -472,7 +541,7 @@ describe('FileIoService', () => {
         scale: 1,
         padding: 0,
         includeJson: true,
-        tagId: null,
+        animationId: null,
         includeMetadata: true,
       };
 
@@ -497,7 +566,7 @@ describe('FileIoService', () => {
 
       try {
         const { metadata } = service.buildSpriteSheet(proj, options, {
-          frameIndices: [0],
+          animationId: 'anim_idle',
           onlyLayerId: 'l_base',
           imageName: 'custom_layer_sheet.png',
         });
@@ -560,14 +629,14 @@ describe('FileIoService', () => {
         scale: 2,
         padding: 0,
         includeJson: false,
-        tagId: null,
+        animationId: null,
       });
 
       expect(ok).toBe(true);
       expect(downloaded).toEqual(['Hero_Knight_001.png', 'Hero_Knight_002.png']);
     });
 
-    it('exports splitByTag for spritesheet and gif with sanitized tag filenames', async () => {
+    it('exports splitByAnimation for spritesheet and gif with sanitized animation filenames', async () => {
       const downloaded = spyBrowserDownloads();
       const proj = makeRichV2Project();
 
@@ -577,8 +646,8 @@ describe('FileIoService', () => {
         scale: 1,
         padding: 0,
         includeJson: true,
-        tagId: null,
-        splitByTag: true,
+        animationId: null,
+        splitByAnimation: true,
       });
 
       expect(downloaded).toEqual([
@@ -595,8 +664,8 @@ describe('FileIoService', () => {
         scale: 1,
         padding: 0,
         includeJson: false,
-        tagId: null,
-        splitByTag: true,
+        animationId: null,
+        splitByAnimation: true,
       });
 
       expect(downloaded).toEqual(['Hero_Knight_Idle_Pose.gif', 'Hero_Knight_Walk_Run.gif']);
@@ -612,7 +681,7 @@ describe('FileIoService', () => {
         scale: 1,
         padding: 0,
         includeJson: false,
-        tagId: null,
+        animationId: null,
         splitByLayer: true,
       });
 
@@ -657,7 +726,7 @@ describe('FileIoService', () => {
           scale: 2,
           padding: 0,
           includeJson: false,
-          tagId: null,
+          animationId: null,
         })
       ).toBe(true);
       expect(downloaded).toEqual(['Hero Knight_frame1.png']);
@@ -670,7 +739,7 @@ describe('FileIoService', () => {
         scale: 1,
         padding: 2,
         includeJson: true,
-        tagId: 'tag_idle',
+        animationId: 'anim_idle',
       });
       expect(sheet.canvas.width).toBe(12);
       expect(sheet.canvas.height).toBe(12);
@@ -682,7 +751,7 @@ describe('FileIoService', () => {
           scale: 1,
           padding: 0,
           includeJson: true,
-          tagId: null,
+          animationId: null,
         })
       ).toBe(true);
       expect(downloaded).toEqual(['Hero Knight_sheet.png', 'Hero Knight_sheet.json']);
@@ -696,12 +765,12 @@ describe('FileIoService', () => {
           scale: 1,
           padding: 0,
           includeJson: false,
-          tagId: null,
+          animationId: null,
         })
       ).toBe(true);
       expect(downloaded).toEqual(['Hero Knight_sheet.png']);
 
-      // Single GIF with and without tagId
+      // Single GIF with and without animationId
       downloaded.length = 0;
       expect(
         await service.exportAsset(proj, 0, {
@@ -710,7 +779,7 @@ describe('FileIoService', () => {
           scale: 1,
           padding: 0,
           includeJson: false,
-          tagId: 'tag_walk',
+          animationId: 'anim_walk',
         })
       ).toBe(true);
       expect(downloaded).toEqual(['Hero Knight_Walk_Run.gif']);
@@ -723,7 +792,7 @@ describe('FileIoService', () => {
           scale: 1,
           padding: 0,
           includeJson: false,
-          tagId: null,
+          animationId: null,
         })
       ).toBe(true);
       expect(downloaded).toEqual(['Hero Knight.gif']);
@@ -739,7 +808,7 @@ describe('FileIoService', () => {
           scale: 1,
           padding: 0,
           includeJson: false,
-          tagId: null,
+          animationId: null,
           splitByLayer: true,
         })
       ).toBe(false);
@@ -759,28 +828,35 @@ describe('FileIoService', () => {
       // Helper to intercept created <input type="file">
       const origCreate = document.createElement.bind(document);
       let nextFile: { name: string; text?: () => Promise<string> } | null = null;
+      let lastInputAccept = '';
       vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
         const el = origCreate(tag);
         if (tag === 'input') {
-          el.click = () => {
-            Object.defineProperty(el, 'files', {
+          const inputEl = el as HTMLInputElement;
+          inputEl.click = () => {
+            lastInputAccept = inputEl.accept;
+            Object.defineProperty(inputEl, 'files', {
               value: nextFile ? [nextFile] : [],
               configurable: true,
             });
-            el.onchange?.(new Event('change'));
+            inputEl.onchange?.(new Event('change'));
           };
         }
         return el;
       });
 
-      // openProjectFile: no file, invalid JSON, valid JSON
+      // openProjectFile: no file, invalid JSON, valid JSON, valid .spritarium
       nextFile = null;
       expect(await service.openProjectFile()).toBeNull();
+      expect(lastInputAccept).toBe('.spritarium,.json,application/json');
       nextFile = { name: 'bad.json', text: async () => '{not json' };
       expect(await service.openProjectFile()).toBeNull();
       nextFile = { name: 'ok.json', text: async () => service.serializeProject(proj) };
       const opened = await service.openProjectFile();
       expect(opened?.project.name).toBe('Hero Knight');
+      nextFile = { name: 'chr_paco.spritarium', text: async () => service.serializeProject(proj) };
+      const openedSpritarium = await service.openProjectFile();
+      expect(openedSpritarium?.project.name).toBe('Hero Knight');
 
       // pickPaletteFile: no file, valid .hex, invalid/throwing
       nextFile = null;

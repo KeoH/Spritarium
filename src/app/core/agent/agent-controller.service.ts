@@ -7,6 +7,7 @@ import {
   CustomBrush,
   DitherPattern,
   ExportOptions,
+  getAllProjectFrames,
   Layer,
   MetadataBoxKind,
   MetadataToolSubmode,
@@ -218,8 +219,10 @@ export class AgentControllerService {
         return this.handleFrameAction(params);
       case 'cel_link.action':
         return this.handleCelLinkAction(params);
+      case 'animation.action':
+        return this.handleAnimationAction(params);
       case 'tag.action':
-        return this.handleTagAction(params);
+        return this.handleLegacyTagAction(params);
       case 'playback.action':
         return this.handlePlaybackAction(params);
       case 'palette.action':
@@ -255,8 +258,16 @@ export class AgentControllerService {
   }
 
   private applyOptionalTarget(params: Record<string, unknown>): void {
+    const animationId = asOptionalString(params['animationId']);
     const frameIndex = asOptionalNumber(params['frameIndex']);
     const layerId = asOptionalString(params['layerId']);
+    if (animationId && !this.store.editingComponentId()) {
+      const exists = this.store.project().animations.some((a) => a.id === animationId);
+      if (!exists) {
+        throw new AgentCommandError('NOT_FOUND', `Animation "${animationId}" not found.`);
+      }
+      this.store.selectAnimation(animationId);
+    }
     if (frameIndex !== undefined) {
       if (this.store.editingComponentId()) {
         this.store.selectComponentFrame(Math.round(frameIndex));
@@ -358,7 +369,27 @@ export class AgentControllerService {
               blendMode: l.blendMode ?? 'normal',
               clippingMask: l.clippingMask ?? false,
             })),
-            frames: proj.frames.map((f, index) => ({
+            animations: proj.animations.map((a) => ({
+              id: a.id,
+              name: a.name,
+              color: a.color,
+              playbackMode: a.playbackMode,
+              frameCount: a.frames.length,
+              frames: a.frames.map((f, index) => ({
+                index,
+                id: f.id,
+                durationMs: f.durationMs,
+                nonEmptyLayerIds: Object.entries(f.cels)
+                  .filter(([, buf]) => hasNonEmptyPixels(buf))
+                  .map(([lid]) => lid),
+                celLinks: f.celLinks ? { ...f.celLinks } : {},
+                instances: f.instances.map((i) => ({ ...i })),
+                hitboxes: (f.hitboxes ?? []).map((b) => ({ ...b })),
+                hurtboxes: (f.hurtboxes ?? []).map((b) => ({ ...b })),
+                sockets: (f.sockets ?? []).map((s) => ({ ...s })),
+              })),
+            })),
+            frames: this.store.activeFrames().map((f, index) => ({
               index,
               id: f.id,
               durationMs: f.durationMs,
@@ -371,7 +402,6 @@ export class AgentControllerService {
               hurtboxes: (f.hurtboxes ?? []).map((b) => ({ ...b })),
               sockets: (f.sockets ?? []).map((s) => ({ ...s })),
             })),
-            tags: proj.tags.map((t) => ({ ...t })),
             components: proj.components.map((c) => ({
               id: c.id,
               name: c.name,
@@ -398,6 +428,7 @@ export class AgentControllerService {
           }
         : null,
       editor: {
+        activeAnimationId: this.store.activeAnimationId(),
         activeFrameIndex: this.store.activeFrameIndex(),
         activeLayerId: this.store.activeLayerId(),
         editingComponentId: this.store.editingComponentId(),
@@ -430,7 +461,6 @@ export class AgentControllerService {
         hasFloatingSelection: this.store.floatingSelection() !== null,
         isPlaying: this.store.isPlaying(),
         playbackMode: this.store.playbackMode(),
-        activeTagId: this.store.activeTagId(),
         onionSkin: { ...this.store.onionSkin() },
       },
       viewport: {
@@ -515,7 +545,7 @@ export class AgentControllerService {
         scale,
         padding,
         includeJson: true,
-        tagId: asOptionalString(params['tagId']) ?? null,
+        animationId: asOptionalString(params['animationId']) ?? asOptionalString(params['tagId']) ?? null,
         includeMetadata: asBoolean(params['includeMetadata'], true),
       };
       const sheet = await this.fileIo.renderSpriteSheetToPngBase64(proj, opts);
@@ -532,11 +562,14 @@ export class AgentControllerService {
       };
     }
 
+    const requestedAnimId = asOptionalString(params['animationId']) ?? this.store.activeAnimationId();
+    const targetAnim =
+      proj.animations.find((a) => a.id === requestedAnimId) ?? this.store.activeAnimation();
     const frameIndex = Math.max(
       0,
       Math.min(
         Math.round(asOptionalNumber(params['frameIndex']) ?? this.store.activeFrameIndex()),
-        proj.frames.length - 1
+        targetAnim.frames.length - 1
       )
     );
     const scale = Math.max(
@@ -550,6 +583,7 @@ export class AgentControllerService {
       background,
       includeGrid,
       includeMetadata,
+      animationId: targetAnim.id,
     });
     return {
       mimeType: 'image/png',
@@ -560,6 +594,7 @@ export class AgentControllerService {
       sourceHeight: proj.height,
       scale,
       target: 'frame',
+      animationId: targetAnim.id,
       frameIndex,
     };
   }
@@ -597,29 +632,33 @@ export class AgentControllerService {
       w = comp.width;
       h = comp.height;
     } else if (targetType === 'layer') {
+      const requestedAnimId = asOptionalString(params['animationId']) ?? this.store.activeAnimationId();
+      const anim = proj.animations.find((a) => a.id === requestedAnimId) ?? this.store.activeAnimation();
       const fIdx = Math.max(
         0,
         Math.min(
           Math.round(asOptionalNumber(params['frameIndex']) ?? this.store.activeFrameIndex()),
-          proj.frames.length - 1
+          anim.frames.length - 1
         )
       );
       const lid = layerIdParam ?? this.store.activeLayerId();
       if (!proj.layers.some((l) => l.id === lid)) {
         throw new AgentCommandError('NOT_FOUND', `Layer "${lid}" not found.`);
       }
-      buf = proj.frames[fIdx].cels[lid] ?? new Uint8ClampedArray(proj.width * proj.height * 4);
+      buf = anim.frames[fIdx].cels[lid] ?? new Uint8ClampedArray(proj.width * proj.height * 4);
       w = proj.width;
       h = proj.height;
     } else {
+      const requestedAnimId = asOptionalString(params['animationId']) ?? this.store.activeAnimationId();
+      const anim = proj.animations.find((a) => a.id === requestedAnimId) ?? this.store.activeAnimation();
       const fIdx = Math.max(
         0,
         Math.min(
           Math.round(asOptionalNumber(params['frameIndex']) ?? this.store.activeFrameIndex()),
-          proj.frames.length - 1
+          anim.frames.length - 1
         )
       );
-      buf = this.store.compositeProjectFrame(fIdx);
+      buf = this.store.compositeProjectFrame(fIdx, undefined, anim.id);
       w = proj.width;
       h = proj.height;
     }
@@ -996,7 +1035,7 @@ export class AgentControllerService {
 
         if (scope === 'project') {
           const proj = this.store.project();
-          for (const frame of proj.frames) {
+          for (const frame of getAllProjectFrames(proj)) {
             for (const buf of Object.values(frame.cels)) {
               modifiedPixels += replaceColorInBuffer(buf, oldColor, newColor);
             }
@@ -1015,7 +1054,7 @@ export class AgentControllerService {
         } else if (scope === 'layer') {
           const lid = asOptionalString(params['layerId']) ?? this.store.activeLayerId();
           const proj = this.store.project();
-          for (const frame of proj.frames) {
+          for (const frame of getAllProjectFrames(proj)) {
             if (frame.cels[lid]) {
               modifiedPixels += replaceColorInBuffer(frame.cels[lid], oldColor, newColor);
             }
@@ -1399,8 +1438,9 @@ export class AgentControllerService {
         }
         return {
           ok: true,
+          activeAnimationId: this.store.activeAnimationId(),
           activeFrameIndex: this.store.activeFrameIndex(),
-          frameCount: this.store.project().frames.length,
+          frameCount: this.store.activeFrames().length,
         };
       }
       case 'delete': {
@@ -1408,8 +1448,9 @@ export class AgentControllerService {
         this.store.deleteFrame(idx);
         return {
           ok: true,
+          activeAnimationId: this.store.activeAnimationId(),
           activeFrameIndex: this.store.activeFrameIndex(),
-          frameCount: this.store.project().frames.length,
+          frameCount: this.store.activeFrames().length,
         };
       }
       case 'reorder': {
@@ -1423,7 +1464,7 @@ export class AgentControllerService {
         const idx = Math.round(asOptionalNumber(params['frameIndex']) ?? this.store.activeFrameIndex());
         const durationMs = asNumber(params['durationMs']);
         this.store.setFrameDuration(idx, durationMs);
-        return { ok: true, frameIndex: idx, durationMs: this.store.project().frames[idx]?.durationMs };
+        return { ok: true, frameIndex: idx, durationMs: this.store.activeFrames()[idx]?.durationMs };
       }
       case 'apply_duration_all': {
         const durationMs = asNumber(params['durationMs']);
@@ -1465,7 +1506,7 @@ export class AgentControllerService {
           Math.round(asNumber(params['fromIndex'])),
           Math.round(asNumber(params['toIndex']))
         );
-        return { ok: true, frameCount: this.store.project().frames.length };
+        return { ok: true, frameCount: this.store.activeFrames().length };
       }
       default:
         throw new AgentCommandError('INVALID_PARAMS', `Unknown frame action: "${action}".`);
@@ -1494,45 +1535,187 @@ export class AgentControllerService {
     throw new AgentCommandError('INVALID_PARAMS', `Unknown cel_link action: "${action}".`);
   }
 
-  private handleTagAction(params: Record<string, unknown>): Record<string, unknown> {
+  private handleAnimationAction(params: Record<string, unknown>): Record<string, unknown> {
+    this.requireActiveProject();
+    const action = asString(params['action']);
+
+    switch (action) {
+      case 'select': {
+        const animationId = asString(params['animationId']);
+        const exists = this.store.project().animations.some((a) => a.id === animationId);
+        if (!exists) {
+          throw new AgentCommandError('NOT_FOUND', `Animation "${animationId}" not found.`);
+        }
+        this.store.selectAnimation(animationId);
+        return {
+          ok: true,
+          activeAnimationId: this.store.activeAnimationId(),
+          activeFrameIndex: this.store.activeFrameIndex(),
+        };
+      }
+      case 'add': {
+        const modeRaw = asOptionalString(params['playbackMode']);
+        const playbackMode: PlaybackMode | undefined =
+          modeRaw === 'forward' || modeRaw === 'reverse' || modeRaw === 'pingpong'
+            ? modeRaw
+            : undefined;
+        const created = this.store.addAnimation({
+          name: asOptionalString(params['name']),
+          color: asOptionalString(params['color']),
+          playbackMode,
+          duplicateCurrentFrame: asBoolean(params['duplicateCurrentFrame'], false),
+        });
+        return {
+          ok: true,
+          animation: {
+            id: created.id,
+            name: created.name,
+            color: created.color,
+            playbackMode: created.playbackMode,
+            frameCount: created.frames.length,
+          },
+        };
+      }
+      case 'update': {
+        const animationId = asOptionalString(params['animationId']) ?? this.store.activeAnimationId();
+        const modeRaw = asOptionalString(params['playbackMode']);
+        const playbackMode: PlaybackMode | undefined =
+          modeRaw === 'forward' || modeRaw === 'reverse' || modeRaw === 'pingpong'
+            ? modeRaw
+            : undefined;
+        const ok = this.store.updateAnimation(animationId, {
+          name: asOptionalString(params['name']),
+          color: asOptionalString(params['color']),
+          playbackMode,
+        });
+        if (!ok) {
+          throw new AgentCommandError('NOT_FOUND', `Animation "${animationId}" not found.`);
+        }
+        const updated = this.store.project().animations.find((a) => a.id === animationId)!;
+        return {
+          ok: true,
+          animation: {
+            id: updated.id,
+            name: updated.name,
+            color: updated.color,
+            playbackMode: updated.playbackMode,
+            frameCount: updated.frames.length,
+          },
+        };
+      }
+      case 'duplicate': {
+        const animationId = asOptionalString(params['animationId']) ?? this.store.activeAnimationId();
+        const copy = this.store.duplicateAnimation(animationId);
+        if (!copy) {
+          throw new AgentCommandError('NOT_FOUND', `Animation "${animationId}" not found.`);
+        }
+        return {
+          ok: true,
+          animation: {
+            id: copy.id,
+            name: copy.name,
+            color: copy.color,
+            playbackMode: copy.playbackMode,
+            frameCount: copy.frames.length,
+          },
+        };
+      }
+      case 'delete': {
+        const animationId = asOptionalString(params['animationId']) ?? this.store.activeAnimationId();
+        const ok = this.store.deleteAnimation(animationId);
+        if (!ok) {
+          throw new AgentCommandError(
+            'INVALID_PARAMS',
+            `Cannot delete animation "${animationId}" (not found or last remaining animation).`
+          );
+        }
+        return {
+          ok: true,
+          activeAnimationId: this.store.activeAnimationId(),
+          animationCount: this.store.project().animations.length,
+        };
+      }
+      case 'reorder': {
+        this.store.reorderAnimation(
+          Math.round(asNumber(params['fromIndex'])),
+          Math.round(asNumber(params['toIndex']))
+        );
+        return {
+          ok: true,
+          animationIds: this.store.project().animations.map((a) => a.id),
+        };
+      }
+      case 'transfer_frames': {
+        const targetAnimationId = asString(params['targetAnimationId']);
+        const fromIndex = Math.round(asNumber(params['fromIndex']));
+        const toIndex = Math.round(asNumber(params['toIndex']));
+        const move = asBoolean(params['move'], false);
+        const ok = this.store.transferFramesToAnimation(fromIndex, toIndex, targetAnimationId, move);
+        if (!ok) {
+          throw new AgentCommandError(
+            'INVALID_PARAMS',
+            'Could not transfer frames (check targetAnimationId and ensure source keeps at least 1 frame).'
+          );
+        }
+        return { ok: true, activeFrameIndex: this.store.activeFrameIndex() };
+      }
+      default:
+        throw new AgentCommandError('INVALID_PARAMS', `Unknown animation action: "${action}".`);
+    }
+  }
+
+  private handleLegacyTagAction(params: Record<string, unknown>): Record<string, unknown> {
     this.requireActiveProject();
     const action = asString(params['action']);
 
     switch (action) {
       case 'add': {
-        const name = asString(params['name'], 'Anim');
-        const fromFrame = Math.round(asNumber(params['fromFrame'], 0));
-        const toFrame = Math.round(asNumber(params['toFrame'], this.store.project().frames.length - 1));
-        const color = asString(params['color'], '#38d9a9');
-        this.store.addTag(name, fromFrame, toFrame, color);
-        const created = this.store.project().tags[this.store.project().tags.length - 1];
-        return { ok: true, tag: created ? { ...created } : null };
+        const created = this.store.addAnimation({
+          name: asString(params['name'], 'Anim'),
+          color: asString(params['color'], '#38d9a9'),
+          duplicateCurrentFrame: false,
+        });
+        return {
+          ok: true,
+          tag: {
+            id: created.id,
+            name: created.name,
+            color: created.color,
+            fromFrame: 0,
+            toFrame: created.frames.length - 1,
+          },
+        };
       }
       case 'update': {
         const tagId = asString(params['tagId']);
-        const ok = this.store.updateTag(tagId, {
+        const ok = this.store.updateAnimation(tagId, {
           name: asOptionalString(params['name']),
           color: asOptionalString(params['color']),
-          fromFrame: asOptionalNumber(params['fromFrame']),
-          toFrame: asOptionalNumber(params['toFrame']),
         });
-        if (!ok) throw new AgentCommandError('NOT_FOUND', `Tag "${tagId}" not found.`);
-        const updated = this.store.project().tags.find((t) => t.id === tagId);
-        return { ok: true, tag: updated ? { ...updated } : null };
+        if (!ok) throw new AgentCommandError('NOT_FOUND', `Animation "${tagId}" not found.`);
+        const updated = this.store.project().animations.find((a) => a.id === tagId)!;
+        return {
+          ok: true,
+          tag: {
+            id: updated.id,
+            name: updated.name,
+            color: updated.color,
+            fromFrame: 0,
+            toFrame: updated.frames.length - 1,
+          },
+        };
       }
       case 'delete': {
         const tagId = asString(params['tagId']);
-        this.store.deleteTag(tagId);
+        this.store.deleteAnimation(tagId);
         return { ok: true };
       }
       case 'set_active': {
         const tagId = params['tagId'] === null ? null : asOptionalString(params['tagId']) ?? null;
-        this.store.activeTagId.set(tagId);
         if (tagId) {
-          const tag = this.store.project().tags.find((t) => t.id === tagId);
-          if (tag) this.store.selectFrame(tag.fromFrame);
+          this.store.selectAnimation(tagId);
         }
-        return { ok: true, activeTagId: this.store.activeTagId() };
+        return { ok: true, activeAnimationId: this.store.activeAnimationId() };
       }
       default:
         throw new AgentCommandError('INVALID_PARAMS', `Unknown tag action: "${action}".`);
@@ -1563,7 +1746,7 @@ export class AgentControllerService {
         if (mode !== 'forward' && mode !== 'reverse' && mode !== 'pingpong') {
           throw new AgentCommandError('INVALID_PARAMS', `Invalid playback mode: "${mode}".`);
         }
-        this.store.playbackMode.set(mode as PlaybackMode);
+        this.store.setPlaybackMode(mode as PlaybackMode);
         return { ok: true, playbackMode: mode };
       }
       case 'configure_onion_skin': {
@@ -2131,8 +2314,9 @@ export class AgentControllerService {
       scale,
       padding: Math.max(0, Math.round(asOptionalNumber(params['padding']) ?? 0)),
       includeJson: asBoolean(params['includeJson'], true),
-      tagId: asOptionalString(params['tagId']) ?? null,
-      splitByTag: asBoolean(params['splitByTag'], false),
+      animationId:
+        asOptionalString(params['animationId']) ?? asOptionalString(params['tagId']) ?? null,
+      splitByAnimation: asBoolean(params['splitByAnimation'], asBoolean(params['splitByTag'], false)),
       splitByLayer: asBoolean(params['splitByLayer'], false),
       includeMetadata: asBoolean(params['includeMetadata'], true),
     };
@@ -2145,7 +2329,8 @@ export class AgentControllerService {
         proj,
         this.store.activeFrameIndex(),
         options,
-        { outputPath, outputDir }
+        { outputPath, outputDir },
+        this.store.activeAnimationId()
       );
       return { ok: true, files: res.files, metadata: res.metadata };
     }
@@ -2159,13 +2344,18 @@ export class AgentControllerService {
         const rendered = await this.fileIo.renderFrameToPngBase64(
           proj,
           this.store.activeFrameIndex(),
-          { scale, background: 'transparent' }
+          { scale, background: 'transparent', animationId: this.store.activeAnimationId() }
         );
         return { ok: true, mimeType: 'image/png', ...rendered };
       }
     }
 
-    const saved = await this.fileIo.exportAsset(proj, this.store.activeFrameIndex(), options);
+    const saved = await this.fileIo.exportAsset(
+      proj,
+      this.store.activeFrameIndex(),
+      options,
+      this.store.activeAnimationId()
+    );
     return { ok: saved };
   }
 

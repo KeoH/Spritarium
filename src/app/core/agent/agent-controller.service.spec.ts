@@ -77,8 +77,8 @@ describe('AgentControllerService', () => {
           params: { action: 'shift', dx: 0, dy: -1 },
         },
         {
-          method: 'tag.action',
-          params: { action: 'add', name: 'Idle', fromFrame: 0, toFrame: 1, color: '#38d9a9' },
+          method: 'animation.action',
+          params: { action: 'add', name: 'Attack', color: '#ff5c7c', playbackMode: 'pingpong' },
         },
         {
           method: 'metadata.action',
@@ -98,8 +98,10 @@ describe('AgentControllerService', () => {
     expect(batchRes.ok).toBe(true);
     expect(batchRes.failedCount).toBe(0);
     expect(batchRes.executed).toBe(9);
-    expect(store.project().frames.length).toBe(2);
-    expect(store.project().tags.length).toBe(1);
+    expect(store.project().animations.length).toBe(2);
+    expect(store.project().animations[0].frames.length).toBe(2);
+    expect(store.project().animations[1].name).toBe('Attack');
+    expect(store.project().animations[1].playbackMode).toBe('pingpong');
     expect(store.project().pivot).toEqual({ x: 8, y: 15 });
 
     // Entire 9-command batch collapses to a SINGLE undo step!
@@ -107,19 +109,29 @@ describe('AgentControllerService', () => {
 
     const state = (await controller.dispatch('state.get', {})) as {
       hasActiveProject: boolean;
-      project: { name: string; frames: unknown[]; tags: Array<{ id: string }> };
+      project: {
+        name: string;
+        animations: Array<{ id: string; name: string; frameCount: number }>;
+        frames: unknown[];
+      };
     };
     expect(state.hasActiveProject).toBe(true);
     expect(state.project.name).toBe('SlimeHero');
-    expect(state.project.frames.length).toBe(2);
+    expect(state.project.animations.length).toBe(2);
 
-    // Update tag
-    await controller.dispatch('tag.action', {
+    // Update animation
+    await controller.dispatch('animation.action', {
       action: 'update',
-      tagId: state.project.tags[0].id,
-      name: 'IdleLoop',
+      animationId: state.project.animations[1].id,
+      name: 'AttackLoop',
     });
-    expect(store.project().tags[0].name).toBe('IdleLoop');
+    expect(store.project().animations[1].name).toBe('AttackLoop');
+
+    // Switch back to Idle animation to read drawn pixels
+    await controller.dispatch('animation.action', {
+      action: 'select',
+      animationId: state.project.animations[0].id,
+    });
 
     // Read pixels in ASCII & sparse formats
     const ascii = (await controller.dispatch('pixels.read', {
@@ -138,10 +150,10 @@ describe('AgentControllerService', () => {
     })) as { totalOpaque: number };
     expect(sparse.totalOpaque).toBeGreaterThan(10);
 
-    // Undo tag update + undo entire batch -> back to 1 frame & 0 tags!
+    // Undo animation update + undo entire batch -> back to 1 animation & 1 frame!
     await controller.dispatch('history.action', { action: 'undo', steps: 2 });
-    expect(store.project().frames.length).toBe(1);
-    expect(store.project().tags.length).toBe(0);
+    expect(store.project().animations.length).toBe(1);
+    expect(store.project().animations[0].frames.length).toBe(1);
   });
 
   it('supports palette indexed recolor, components/instances, selections, resize, flatten, and UI modals', async () => {
