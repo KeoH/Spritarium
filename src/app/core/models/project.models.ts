@@ -195,6 +195,25 @@ export interface Frame {
   sockets?: MetadataSocket[];
 }
 
+export const ANIMATION_COLOR_PALETTE = [
+  '#38d9a9',
+  '#ffb347',
+  '#5c9dff',
+  '#f472b6',
+  '#a78bfa',
+  '#fb7185',
+  '#facc15',
+  '#22d3ee',
+] as const;
+
+export interface AnimationClip {
+  id: string;
+  name: string;
+  color: string;
+  playbackMode: PlaybackMode;
+  frames: Frame[];
+}
+
 export interface AnimationTag {
   id: string;
   name: string;
@@ -223,8 +242,7 @@ export interface SpriteProject {
   width: number;
   height: number;
   layers: Layer[];
-  frames: Frame[];
-  tags: AnimationTag[];
+  animations: AnimationClip[];
   components: ComponentMaster[];
   references: ReferenceItem[];
   palette: string[];
@@ -232,6 +250,14 @@ export interface SpriteProject {
   tiledMode?: TiledMode;
   pivot?: Point | null;
   slices?: NineSlice[];
+}
+
+export function getAllProjectFrames(proj: SpriteProject): Frame[] {
+  return proj.animations.flatMap((a) => a.frames);
+}
+
+export function getTotalFrameCount(proj: SpriteProject): number {
+  return proj.animations.reduce((sum, a) => sum + a.frames.length, 0);
 }
 
 export interface FloatingSelection {
@@ -259,8 +285,8 @@ export interface ExportOptions {
   scale: 1 | 2 | 4 | 8;
   padding: number;
   includeJson: boolean;
-  tagId: string | null; // null = all frames
-  splitByTag?: boolean;
+  animationId: string | null; // null = all animations combined
+  splitByAnimation?: boolean;
   splitByLayer?: boolean;
   includeMetadata?: boolean;
 }

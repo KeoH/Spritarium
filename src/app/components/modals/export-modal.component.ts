@@ -8,7 +8,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { I18nService } from '../../core/i18n/i18n.service';
-import { ExportOptions } from '../../core/models/project.models';
+import { ExportOptions, getTotalFrameCount } from '../../core/models/project.models';
 import { EditorStoreService } from '../../core/services/editor-store.service';
 import { FileIoService } from '../../core/services/file-io.service';
 import { IconComponent } from '../icon/icon.component';
@@ -92,18 +92,18 @@ import { IconComponent } from '../icon/icon.component';
 
           @if (options.format !== 'png') {
             <label class="field">
-              <span>{{ i18n.t('export.tagScope') }}</span>
+              <span>{{ i18n.t('export.animationScope') }}</span>
               <select
-                [disabled]="!!options.splitByTag && store.project().tags.length > 0"
-                [ngModel]="options.tagId ?? ''"
-                (ngModelChange)="options.tagId = $event || null; refreshPreview()"
+                [disabled]="!!options.splitByAnimation && store.project().animations.length > 0"
+                [ngModel]="options.animationId ?? ''"
+                (ngModelChange)="options.animationId = $event || null; refreshPreview()"
               >
                 <option value="">
-                  {{ i18n.t('export.allFrames') }} ({{ store.project().frames.length }})
+                  {{ i18n.t('export.allAnimations') }} ({{ totalFrames() }})
                 </option>
-                @for (tag of store.project().tags; track tag.id) {
-                  <option [value]="tag.id">
-                    {{ tag.name }} (F{{ tag.fromFrame + 1 }}–F{{ tag.toFrame + 1 }})
+                @for (anim of store.project().animations; track anim.id) {
+                  <option [value]="anim.id">
+                    {{ anim.name }} ({{ anim.frames.length }})
                   </option>
                 }
               </select>
@@ -160,8 +160,8 @@ import { IconComponent } from '../icon/icon.component';
               options.format === 'gif'
             ) {
               <label class="check-row">
-                <input type="checkbox" [(ngModel)]="options.splitByTag" />
-                <span>{{ i18n.t('export.splitByTag') }}</span>
+                <input type="checkbox" [(ngModel)]="options.splitByAnimation" />
+                <span>{{ i18n.t('export.splitByAnimation') }}</span>
               </label>
             }
 
@@ -415,10 +415,14 @@ export class ExportModalComponent {
     padding: 0,
     includeJson: true,
     includeMetadata: true,
-    splitByTag: false,
+    splitByAnimation: false,
     splitByLayer: false,
-    tagId: null,
+    animationId: null,
   };
+
+  totalFrames(): number {
+    return getTotalFrameCount(this.store.project());
+  }
 
   open(): void {
     this.store.commitFloatingSelection(true);
@@ -452,7 +456,8 @@ export class ExportModalComponent {
       const ok = await this.fileIo.exportAsset(
         this.store.project(),
         this.store.activeFrameIndex(),
-        this.options
+        this.options,
+        this.store.activeAnimationId()
       );
       if (ok) {
         this.store.statusMessage.set(

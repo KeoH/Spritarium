@@ -40,7 +40,7 @@ export function registerSpritariumTools(server: McpServer, bridge: BridgeClient)
   // 1. State Inspection
   server.tool(
     'spritarium_get_state',
-    'Inspect the full current Spritarium studio state: active project dimensions, layers, frames, tags, palette, components, instances, game metadata (pivot/hitboxes/hurtboxes/sockets/9-slices), references, active tool, selection, viewport, and history.',
+    'Inspect the full current Spritarium studio state: active project dimensions, layers, animations, active animation frames, palette, components, instances, game metadata (pivot/hitboxes/hurtboxes/sockets/9-slices), references, active tool, selection, viewport, and history.',
     {},
     wrapHandler(bridge, 'state.get', () => ({}))
   );
@@ -51,6 +51,7 @@ export function registerSpritariumTools(server: McpServer, bridge: BridgeClient)
     'Render a crisp nearest-neighbor PNG preview of a frame, component, or sprite sheet so you can visually inspect your pixel art.',
     {
       target: z.enum(['frame', 'component', 'spritesheet']).optional(),
+      animationId: z.string().nullable().optional(),
       frameIndex: z.number().int().min(0).optional(),
       onlyLayerId: z.string().optional(),
       componentId: z.string().optional(),
@@ -61,7 +62,6 @@ export function registerSpritariumTools(server: McpServer, bridge: BridgeClient)
       includeMetadata: z.boolean().optional().describe('Overlay pivot, hitboxes, hurtboxes, sockets & 9-slices'),
       layout: z.enum(['horizontal', 'vertical', 'grid']).optional(),
       padding: z.number().int().min(0).optional(),
-      tagId: z.string().nullable().optional(),
     },
     async (args) => {
       try {
@@ -420,19 +420,31 @@ export function registerSpritariumTools(server: McpServer, bridge: BridgeClient)
     wrapHandler(bridge, 'cel_link.action')
   );
 
-  // 16. Animation Tags
+  // 16. Animations (independent clips)
   server.tool(
-    'spritarium_tag',
-    'Manage named animation tags (e.g. Idle, Walk, Attack): add, update, delete, or set_active.',
+    'spritarium_animation',
+    'Manage independent animation clips (e.g. Idle, Walk, Attack): select, add, update, duplicate, delete, reorder, or transfer_frames.',
     {
-      action: z.enum(['add', 'update', 'delete', 'set_active']),
-      tagId: z.string().nullable().optional(),
+      action: z.enum([
+        'select',
+        'add',
+        'update',
+        'duplicate',
+        'delete',
+        'reorder',
+        'transfer_frames',
+      ]),
+      animationId: z.string().optional(),
       name: z.string().optional(),
-      fromFrame: z.number().int().min(0).optional(),
-      toFrame: z.number().int().min(0).optional(),
       color: z.string().optional(),
+      playbackMode: z.enum(['forward', 'reverse', 'pingpong']).optional(),
+      duplicateCurrentFrame: z.boolean().optional(),
+      fromIndex: z.number().int().min(0).optional(),
+      toIndex: z.number().int().min(0).optional(),
+      targetAnimationId: z.string().optional(),
+      move: z.boolean().optional(),
     },
-    wrapHandler(bridge, 'tag.action')
+    wrapHandler(bridge, 'animation.action')
   );
 
   // 17. Playback & Onion Skin
@@ -650,8 +662,8 @@ export function registerSpritariumTools(server: McpServer, bridge: BridgeClient)
       scale: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional(),
       padding: z.number().int().min(0).optional(),
       includeJson: z.boolean().optional(),
-      tagId: z.string().nullable().optional(),
-      splitByTag: z.boolean().optional(),
+      animationId: z.string().nullable().optional(),
+      splitByAnimation: z.boolean().optional(),
       splitByLayer: z.boolean().optional(),
       includeMetadata: z.boolean().optional(),
     },

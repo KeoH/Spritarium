@@ -1,6 +1,7 @@
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import {
-  AnimationTag,
+  ANIMATION_COLOR_PALETTE,
+  AnimationClip,
   BlendMode,
   ColorMode,
   ComponentFrame,
@@ -11,6 +12,7 @@ import {
   DitherPattern,
   FloatingSelection,
   Frame,
+  getAllProjectFrames,
   HistorySummaryItem,
   Layer,
   MetadataBox,
@@ -100,6 +102,7 @@ function normalizeHex(raw: string): string | null {
 interface ProjectSnapshot {
   project: SpriteProject;
   activeLayerId: string;
+  activeAnimationId: string;
   activeFrameIndex: number;
   editingComponentId: string | null;
   editingComponentFrameIndex: number;
@@ -109,26 +112,66 @@ interface ProjectSnapshot {
 
 const MAX_HISTORY = 100;
 
+function cloneFrame(f: Frame): Frame {
+  const cels: Record<string, Uint8ClampedArray> = {};
+  for (const [lid, buf] of Object.entries(f.cels)) {
+    cels[lid] = clonePixels(buf);
+  }
+  return {
+    ...f,
+    cels,
+    instances: f.instances.map((i) => ({ ...i })),
+    celLinks: f.celLinks ? { ...f.celLinks } : undefined,
+    hitboxes: f.hitboxes ? f.hitboxes.map((b) => ({ ...b })) : undefined,
+    hurtboxes: f.hurtboxes ? f.hurtboxes.map((b) => ({ ...b })) : undefined,
+    sockets: f.sockets ? f.sockets.map((s) => ({ ...s })) : undefined,
+  };
+}
+
+function cloneFramesWithFreshIds(frames: Frame[]): Frame[] {
+  const linkIdMap = new Map<string, string>();
+  const remapLinkId = (layerId: string, oldLinkId: string): string => {
+    const key = `${layerId}::${oldLinkId}`;
+    let mapped = linkIdMap.get(key);
+    if (!mapped) {
+      mapped = createId('link');
+      linkIdMap.set(key, mapped);
+    }
+    return mapped;
+  };
+
+  return frames.map((src) => {
+    const cels: Record<string, Uint8ClampedArray> = {};
+    for (const [lid, buf] of Object.entries(src.cels)) {
+      cels[lid] = clonePixels(buf);
+    }
+    const celLinks: Record<string, string> = {};
+    if (src.celLinks) {
+      for (const [lid, linkId] of Object.entries(src.celLinks)) {
+        celLinks[lid] = remapLinkId(lid, linkId);
+      }
+    }
+    return {
+      id: createId('frame'),
+      durationMs: src.durationMs,
+      cels,
+      instances: src.instances.map((i) => ({ ...i, id: createId('inst') })),
+      celLinks,
+      hitboxes: (src.hitboxes ?? []).map((b) => ({ ...b, id: createId('hbox') })),
+      hurtboxes: (src.hurtboxes ?? []).map((b) => ({ ...b, id: createId('hbox') })),
+      sockets: (src.sockets ?? []).map((s) => ({ ...s, id: createId('sock') })),
+    };
+  });
+}
+
 function cloneProject(proj: SpriteProject): SpriteProject {
   return {
     ...proj,
     layers: proj.layers.map((l) => ({ ...l })),
-    frames: proj.frames.map((f) => {
-      const cels: Record<string, Uint8ClampedArray> = {};
-      for (const [lid, buf] of Object.entries(f.cels)) {
-        cels[lid] = clonePixels(buf);
-      }
-      return {
-        ...f,
-        cels,
-        instances: f.instances.map((i) => ({ ...i })),
-        celLinks: f.celLinks ? { ...f.celLinks } : undefined,
-        hitboxes: f.hitboxes ? f.hitboxes.map((b) => ({ ...b })) : undefined,
-        hurtboxes: f.hurtboxes ? f.hurtboxes.map((b) => ({ ...b })) : undefined,
-        sockets: f.sockets ? f.sockets.map((s) => ({ ...s })) : undefined,
-      };
-    }),
-    tags: proj.tags.map((t) => ({ ...t })),
+    animations: proj.animations.map((a) => ({
+      ...a,
+      frames: a.frames.map(cloneFrame),
+    })),
     components: proj.components.map((c) => {
       if (c.frames && c.frames.length > 0) {
         const clonedFrames = c.frames.map((cf) => ({
@@ -181,6 +224,7 @@ export class EditorStoreService {
   readonly revision = signal<number>(1);
 
   // Active editing targets
+  readonly activeAnimationId = signal<string>('');
   readonly activeFrameIndex = signal<number>(0);
   readonly activeLayerId = signal<string>('');
   readonly editingComponentId = signal<string | null>(null);
@@ -231,8 +275,6 @@ export class EditorStoreService {
 
   // Playback state
   readonly isPlaying = signal<boolean>(false);
-  readonly playbackMode = signal<PlaybackMode>('forward');
-  readonly activeTagId = signal<string | null>(null);
   readonly previewScale = signal<number>(4);
   readonly showPreviewWindow = signal<boolean>(true);
 
@@ -294,10 +336,27 @@ export class EditorStoreService {
   private pingPongDir = 1;
 
   // Computed helpers
-  readonly activeFrame = computed(() => {
+  readonly activeAnimation = computed<AnimationClip>(() => {
+    this.revision();
     const p = this.project();
-    const idx = Math.max(0, Math.min(this.activeFrameIndex(), p.frames.length - 1));
-    return p.frames[idx];
+    return p.animations.find((a) => a.id === this.activeAnimationId()) ?? p.animations[0];
+  });
+
+  readonly activeFrames = computed<Frame[]>(() => {
+    this.revision();
+    return this.activeAnimation().frames;
+  });
+
+  readonly activeFrame = computed<Frame>(() => {
+    this.revision();
+    const frames = this.activeAnimation().frames;
+    const idx = Math.max(0, Math.min(this.activeFrameIndex(), frames.length - 1));
+    return frames[idx];
+  });
+
+  readonly playbackMode = computed<PlaybackMode>(() => {
+    this.revision();
+    return this.activeAnimation()?.playbackMode ?? 'forward';
   });
 
   readonly activeLayer = computed(() => {
@@ -321,12 +380,6 @@ export class EditorStoreService {
     return comp ? comp.height : this.project().height;
   });
 
-  readonly activeTag = computed(() => {
-    const id = this.activeTagId();
-    if (!id) return null;
-    return this.project().tags.find((t) => t.id === id) ?? null;
-  });
-
   readonly selectedInstance = computed(() => {
     const id = this.selectedInstanceId();
     if (!id) return null;
@@ -341,6 +394,7 @@ export class EditorStoreService {
   constructor() {
     const initial = this.project();
     this.activeLayerId.set(initial.layers[0]?.id ?? '');
+    this.activeAnimationId.set(initial.animations[0]?.id ?? '');
     void this.checkPendingRecovery();
 
     this.destroyRef.onDestroy(() => {
@@ -440,6 +494,7 @@ export class EditorStoreService {
     this.undoStack.push({
       project: cloneProject(this.project()),
       activeLayerId: this.activeLayerId(),
+      activeAnimationId: this.activeAnimationId(),
       activeFrameIndex: this.activeFrameIndex(),
       editingComponentId: this.editingComponentId(),
       editingComponentFrameIndex: this.editingComponentFrameIndex(),
@@ -468,6 +523,7 @@ export class EditorStoreService {
     this.redoStack.push({
       project: cloneProject(this.project()),
       activeLayerId: this.activeLayerId(),
+      activeAnimationId: this.activeAnimationId(),
       activeFrameIndex: this.activeFrameIndex(),
       editingComponentId: this.editingComponentId(),
       editingComponentFrameIndex: this.editingComponentFrameIndex(),
@@ -476,6 +532,11 @@ export class EditorStoreService {
     });
     this.project.set(snap.project);
     this.activeLayerId.set(snap.activeLayerId);
+    this.activeAnimationId.set(
+      snap.project.animations.some((a) => a.id === snap.activeAnimationId)
+        ? snap.activeAnimationId
+        : (snap.project.animations[0]?.id ?? '')
+    );
     this.activeFrameIndex.set(snap.activeFrameIndex);
     this.editingComponentId.set(snap.editingComponentId);
     this.editingComponentFrameIndex.set(snap.editingComponentFrameIndex);
@@ -495,6 +556,7 @@ export class EditorStoreService {
     this.undoStack.push({
       project: cloneProject(this.project()),
       activeLayerId: this.activeLayerId(),
+      activeAnimationId: this.activeAnimationId(),
       activeFrameIndex: this.activeFrameIndex(),
       editingComponentId: this.editingComponentId(),
       editingComponentFrameIndex: this.editingComponentFrameIndex(),
@@ -503,6 +565,11 @@ export class EditorStoreService {
     });
     this.project.set(snap.project);
     this.activeLayerId.set(snap.activeLayerId);
+    this.activeAnimationId.set(
+      snap.project.animations.some((a) => a.id === snap.activeAnimationId)
+        ? snap.activeAnimationId
+        : (snap.project.animations[0]?.id ?? '')
+    );
     this.activeFrameIndex.set(snap.activeFrameIndex);
     this.editingComponentId.set(snap.editingComponentId);
     this.editingComponentFrameIndex.set(snap.editingComponentFrameIndex);
@@ -560,12 +627,12 @@ export class EditorStoreService {
     this.selectedInstanceId.set(null);
     this.selectedMetadataId.set(null);
     this.floatingReferenceId.set(null);
-    this.activeTagId.set(null);
     const fresh = createBlankProject(name, width, height);
     this.project.set(fresh);
     this.currentFilePath.set(null);
     this.hasActiveProject.set(true);
     this.activeLayerId.set(fresh.layers[0].id);
+    this.activeAnimationId.set(fresh.animations[0]?.id ?? '');
     this.activeFrameIndex.set(0);
     this.hasUnsavedChanges.set(false);
     this.resetHistory('Nuevo proyecto');
@@ -587,11 +654,11 @@ export class EditorStoreService {
     this.selectedInstanceId.set(null);
     this.selectedMetadataId.set(null);
     this.floatingReferenceId.set(null);
-    this.activeTagId.set(null);
     this.project.set(proj);
     this.currentFilePath.set(filePath ?? null);
     this.hasActiveProject.set(true);
     this.activeLayerId.set(proj.layers[proj.layers.length - 1]?.id ?? '');
+    this.activeAnimationId.set(proj.animations[0]?.id ?? '');
     this.activeFrameIndex.set(0);
     this.hasUnsavedChanges.set(false);
     this.resetHistory('Proyecto abierto');
@@ -628,7 +695,7 @@ export class EditorStoreService {
     this.selectedInstanceId.set(null);
     this.selectedMetadataId.set(null);
     this.floatingReferenceId.set(null);
-    this.activeTagId.set(null);
+    this.activeAnimationId.set('');
     this.currentFilePath.set(null);
     this.hasUnsavedChanges.set(false);
     this.resetHistory('Estado inicial');
@@ -852,10 +919,20 @@ export class EditorStoreService {
     };
   }
 
-  compositeProjectFrame(frameIndex: number, onlyLayerId?: string): Uint8ClampedArray {
+  compositeProjectFrame(
+    frameIndex: number,
+    onlyLayerId?: string,
+    animationId?: string
+  ): Uint8ClampedArray {
     const proj = this.project();
-    const clampedIdx = Math.max(0, Math.min(frameIndex, proj.frames.length - 1));
-    const frame = proj.frames[clampedIdx];
+    const anim = animationId
+      ? (proj.animations.find((a) => a.id === animationId) ?? this.activeAnimation())
+      : this.activeAnimation();
+    if (!anim || anim.frames.length === 0) {
+      return createEmptyPixels(proj.width, proj.height);
+    }
+    const clampedIdx = Math.max(0, Math.min(frameIndex, anim.frames.length - 1));
+    const frame = anim.frames[clampedIdx];
     if (!frame) return createEmptyPixels(proj.width, proj.height);
     return compositeFrameAdvanced(
       frame,
@@ -891,7 +968,7 @@ export class EditorStoreService {
     const sx = newW / oldW;
     const sy = newH / oldH;
 
-    for (const frame of live.frames) {
+    for (const frame of getAllProjectFrames(live)) {
       for (const [lid, buf] of Object.entries(frame.cels)) {
         frame.cels[lid] =
           mode === 'scale'
@@ -1001,7 +1078,7 @@ export class EditorStoreService {
     this.onionSkin.update((o) => ({ ...o, enabled: nextEnabled }));
     if (!nextEnabled) {
       this.statusMessage.set('Papel cebolla desactivado');
-    } else if (this.project().frames.length < 2) {
+    } else if (this.activeFrames().length < 2) {
       this.statusMessage.set(
         'Papel cebolla activado — añade al menos 2 fotogramas para ver el efecto'
       );
@@ -1075,7 +1152,7 @@ export class EditorStoreService {
       const oldRgba = hexToRgba(oldHex);
       const newRgba = hexToRgba(normalizedNew);
 
-      for (const frame of liveProj.frames) {
+      for (const frame of getAllProjectFrames(liveProj)) {
         for (const buf of Object.values(frame.cels)) {
           replaceColorInBuffer(buf, oldRgba, newRgba);
         }
@@ -1178,7 +1255,7 @@ export class EditorStoreService {
     const activeIdx = proj.layers.findIndex((l) => l.id === this.activeLayerId());
     const insertIdx = activeIdx >= 0 ? activeIdx + 1 : proj.layers.length;
     proj.layers.splice(insertIdx, 0, newLayer);
-    for (const frame of proj.frames) {
+    for (const frame of getAllProjectFrames(proj)) {
       frame.cels[newLayer.id] = createEmptyPixels(proj.width, proj.height);
     }
     this.activeLayerId.set(newLayer.id);
@@ -1248,7 +1325,7 @@ export class EditorStoreService {
     };
     proj.layers.splice(idx + 1, 0, copy);
     if ((src.type ?? 'pixel') === 'pixel') {
-      for (const frame of proj.frames) {
+      for (const frame of getAllProjectFrames(proj)) {
         const srcCel = frame.cels[layerId];
         frame.cels[copy.id] = srcCel
           ? clonePixels(srcCel)
@@ -1277,7 +1354,7 @@ export class EditorStoreService {
         l.parentId = removed.parentId ?? null;
       }
     }
-    for (const frame of proj.frames) {
+    for (const frame of getAllProjectFrames(proj)) {
       delete frame.cels[layerId];
       if (frame.celLinks) {
         delete frame.celLinks[layerId];
@@ -1396,54 +1473,56 @@ export class EditorStoreService {
     const compMap = new Map(proj.components.map((c) => [c.id, c]));
     const mode: BlendMode = top.blendMode ?? 'normal';
 
-    for (let fIdx = 0; fIdx < proj.frames.length; fIdx++) {
-      const frame = proj.frames[fIdx];
-      const bottomBuf = frame.cels[bottom.id] ?? createEmptyPixels(proj.width, proj.height);
-      const topBuf = frame.cels[top.id];
-      if (topBuf) {
-        blitPixelsWithMode(
-          bottomBuf,
-          proj.width,
-          proj.height,
-          topBuf,
-          proj.width,
-          proj.height,
-          0,
-          0,
-          top.opacity,
-          false,
-          false,
-          mode
-        );
-      }
-      // Bake instances from top layer onto bottom layer
-      for (const inst of frame.instances) {
-        if (inst.layerId === top.id) {
-          const master = compMap.get(inst.componentId);
-          if (master) {
-            const srcPixels = this.resolveInstancePixels(master, inst, fIdx);
-            blitPixelsWithMode(
-              bottomBuf,
-              proj.width,
-              proj.height,
-              srcPixels,
-              master.width,
-              master.height,
-              inst.x,
-              inst.y,
-              top.opacity * inst.opacity,
-              inst.flipX,
-              inst.flipY,
-              mode
-            );
+    for (const anim of proj.animations) {
+      for (let fIdx = 0; fIdx < anim.frames.length; fIdx++) {
+        const frame = anim.frames[fIdx];
+        const bottomBuf = frame.cels[bottom.id] ?? createEmptyPixels(proj.width, proj.height);
+        const topBuf = frame.cels[top.id];
+        if (topBuf) {
+          blitPixelsWithMode(
+            bottomBuf,
+            proj.width,
+            proj.height,
+            topBuf,
+            proj.width,
+            proj.height,
+            0,
+            0,
+            top.opacity,
+            false,
+            false,
+            mode
+          );
+        }
+        // Bake instances from top layer onto bottom layer
+        for (const inst of frame.instances) {
+          if (inst.layerId === top.id) {
+            const master = compMap.get(inst.componentId);
+            if (master) {
+              const srcPixels = this.resolveInstancePixels(master, inst, fIdx);
+              blitPixelsWithMode(
+                bottomBuf,
+                proj.width,
+                proj.height,
+                srcPixels,
+                master.width,
+                master.height,
+                inst.x,
+                inst.y,
+                top.opacity * inst.opacity,
+                inst.flipX,
+                inst.flipY,
+                mode
+              );
+            }
           }
         }
-      }
-      frame.instances = frame.instances.filter((i) => i.layerId !== top.id);
-      frame.cels[bottom.id] = bottomBuf;
-      delete frame.cels[top.id];
-      if (frame.celLinks) {
-        delete frame.celLinks[top.id];
+        frame.instances = frame.instances.filter((i) => i.layerId !== top.id);
+        frame.cels[bottom.id] = bottomBuf;
+        delete frame.cels[top.id];
+        if (frame.celLinks) {
+          delete frame.celLinks[top.id];
+        }
       }
     }
 
@@ -1460,14 +1539,11 @@ export class EditorStoreService {
     this.pushUndoSnapshot('Aplanar capas visibles');
 
     const live = this.project();
-    const composedPerFrame = live.frames.map((_f, idx) =>
-      compositeFrameAdvanced(
-        live.frames[idx],
-        live.layers,
-        live.components,
-        live.width,
-        live.height,
-        { frameIndex: idx }
+    const composedByAnim = live.animations.map((anim) =>
+      anim.frames.map((frame, idx) =>
+        compositeFrameAdvanced(frame, live.layers, live.components, live.width, live.height, {
+          frameIndex: idx,
+        })
       )
     );
 
@@ -1485,10 +1561,13 @@ export class EditorStoreService {
     };
 
     live.layers = [flatLayer];
-    for (let i = 0; i < live.frames.length; i++) {
-      live.frames[i].cels = { [flatLayer.id]: composedPerFrame[i] };
-      live.frames[i].instances = [];
-      live.frames[i].celLinks = {};
+    for (let aIdx = 0; aIdx < live.animations.length; aIdx++) {
+      const anim = live.animations[aIdx];
+      for (let i = 0; i < anim.frames.length; i++) {
+        anim.frames[i].cels = { [flatLayer.id]: composedByAnim[aIdx][i] };
+        anim.frames[i].instances = [];
+        anim.frames[i].celLinks = {};
+      }
     }
 
     this.activeLayerId.set(flatLayer.id);
@@ -1509,8 +1588,8 @@ export class EditorStoreService {
   // ==================== FRAMES & TIMELINE ====================
 
   selectFrame(index: number): void {
-    const proj = this.project();
-    const clamped = Math.max(0, Math.min(index, proj.frames.length - 1));
+    const frames = this.activeAnimation().frames;
+    const clamped = Math.max(0, Math.min(index, frames.length - 1));
     if (clamped === this.activeFrameIndex()) return;
     this.commitFloatingSelection(true);
     this.selectedInstanceId.set(null);
@@ -1522,8 +1601,9 @@ export class EditorStoreService {
     this.commitFloatingSelection(true);
     this.pushUndoSnapshot(duplicateCurrent ? 'Duplicar fotograma' : 'Añadir fotograma');
     const proj = this.project();
-    const currIdx = this.activeFrameIndex();
-    const curr = proj.frames[currIdx];
+    const anim = this.activeAnimation();
+    const currIdx = Math.max(0, Math.min(this.activeFrameIndex(), anim.frames.length - 1));
+    const curr = anim.frames[currIdx];
 
     const cels: Record<string, Uint8ClampedArray> = {};
     for (const layer of proj.layers) {
@@ -1555,17 +1635,7 @@ export class EditorStoreService {
     };
 
     const insertIdx = currIdx + 1;
-    proj.frames.splice(insertIdx, 0, newFrame);
-
-    // Adjust animation tags ranges cleanly
-    for (const tag of proj.tags) {
-      if (tag.fromFrame >= insertIdx) {
-        tag.fromFrame++;
-        tag.toFrame++;
-      } else if (tag.toFrame >= currIdx) {
-        tag.toFrame++;
-      }
-    }
+    anim.frames.splice(insertIdx, 0, newFrame);
 
     this.activeFrameIndex.set(insertIdx);
     this.notifyRevision(
@@ -1574,34 +1644,16 @@ export class EditorStoreService {
   }
 
   deleteFrame(index: number): void {
-    const proj = this.project();
-    if (proj.frames.length <= 1) return;
-    if (index < 0 || index >= proj.frames.length) return;
+    const frames = this.activeAnimation().frames;
+    if (frames.length <= 1) return;
+    if (index < 0 || index >= frames.length) return;
     this.commitFloatingSelection(true);
     this.pushUndoSnapshot('Eliminar fotograma');
-    proj.frames.splice(index, 1);
-
-    // Update or clean up tags
-    proj.tags = proj.tags
-      .map((tag) => {
-        let from = tag.fromFrame;
-        let to = tag.toFrame;
-        if (index < from) {
-          from--;
-          to--;
-        } else if (index <= to) {
-          to--;
-        }
-        return { ...tag, fromFrame: from, toFrame: to };
-      })
-      .filter((t) => t.fromFrame <= t.toFrame && t.fromFrame < proj.frames.length);
-
-    if (this.activeTagId() && !proj.tags.some((t) => t.id === this.activeTagId())) {
-      this.activeTagId.set(null);
-    }
+    const liveFrames = this.activeAnimation().frames;
+    liveFrames.splice(index, 1);
 
     this.activeFrameIndex.set(
-      Math.max(0, Math.min(this.activeFrameIndex(), proj.frames.length - 1))
+      Math.max(0, Math.min(this.activeFrameIndex(), liveFrames.length - 1))
     );
     this.notifyRevision(`Fotograma ${index + 1} eliminado`);
   }
@@ -1612,15 +1664,16 @@ export class EditorStoreService {
   }
 
   reorderFrame(fromIdx: number, toIdx: number): void {
-    const proj = this.project();
-    const len = proj.frames.length;
+    const frames = this.activeAnimation().frames;
+    const len = frames.length;
     if (fromIdx < 0 || toIdx < 0 || fromIdx >= len || toIdx >= len || fromIdx === toIdx) {
       return;
     }
     this.commitFloatingSelection(true);
     this.pushUndoSnapshot('Reordenar fotograma');
-    const [frame] = proj.frames.splice(fromIdx, 1);
-    proj.frames.splice(toIdx, 0, frame);
+    const liveFrames = this.activeAnimation().frames;
+    const [frame] = liveFrames.splice(fromIdx, 1);
+    liveFrames.splice(toIdx, 0, frame);
 
     const mapIndex = (idx: number): number => {
       if (idx === fromIdx) return toIdx;
@@ -1629,23 +1682,12 @@ export class EditorStoreService {
       return idx;
     };
 
-    for (const tag of proj.tags) {
-      if (tag.fromFrame === fromIdx && tag.toFrame === fromIdx) {
-        tag.fromFrame = toIdx;
-        tag.toFrame = toIdx;
-      } else {
-        tag.fromFrame = Math.max(0, Math.min(tag.fromFrame, len - 1));
-        tag.toFrame = Math.max(tag.fromFrame, Math.min(tag.toFrame, len - 1));
-      }
-    }
-
     this.activeFrameIndex.set(mapIndex(this.activeFrameIndex()));
     this.notifyRevision('Fotograma reordenado');
   }
 
   setFrameDuration(index: number, durationMs: number): void {
-    const proj = this.project();
-    const frame = proj.frames[index];
+    const frame = this.activeAnimation().frames[index];
     if (!frame) return;
     const clamped = Math.max(20, Math.min(5000, Math.round(durationMs)));
     if (frame.durationMs === clamped) return;
@@ -1656,15 +1698,15 @@ export class EditorStoreService {
   applyDurationToAllFrames(durationMs: number): void {
     this.pushUndoSnapshot('Aplicar duración a todos');
     const clamped = Math.max(20, Math.min(5000, Math.round(durationMs)));
-    for (const f of this.project().frames) {
+    for (const f of this.activeAnimation().frames) {
       f.durationMs = clamped;
     }
-    this.notifyRevision(`Duración ${clamped}ms aplicada a todos los fotogramas`);
+    this.notifyRevision(`Duración ${clamped}ms aplicada a todos los fotogramas de "${this.activeAnimation().name}"`);
   }
 
   clearCel(frameIndex: number, layerId: string): void {
     const proj = this.project();
-    const frame = proj.frames[frameIndex];
+    const frame = this.activeAnimation().frames[frameIndex];
     if (!frame) return;
     this.pushUndoSnapshot('Limpiar celda');
     frame.cels[layerId] = createEmptyPixels(proj.width, proj.height);
@@ -1676,10 +1718,11 @@ export class EditorStoreService {
 
   linkCels(layerId: string, frameIndices: number[]): string | null {
     const proj = this.project();
+    const frames = this.activeAnimation().frames;
     const uniqueValid: number[] = [];
     const seen = new Set<number>();
     for (const rawIdx of frameIndices) {
-      if (rawIdx >= 0 && rawIdx < proj.frames.length && !seen.has(rawIdx)) {
+      if (rawIdx >= 0 && rawIdx < frames.length && !seen.has(rawIdx)) {
         seen.add(rawIdx);
         uniqueValid.push(rawIdx);
       }
@@ -1689,8 +1732,9 @@ export class EditorStoreService {
     this.commitFloatingSelection(true);
     this.pushUndoSnapshot('Enlazar celdas');
 
+    const liveFrames = this.activeAnimation().frames;
     const sourceIdx = uniqueValid[0];
-    const sourceFrame = proj.frames[sourceIdx];
+    const sourceFrame = liveFrames[sourceIdx];
     const linkId = sourceFrame.celLinks?.[layerId] ?? createId('link');
     if (!sourceFrame.cels[layerId]) {
       sourceFrame.cels[layerId] = createEmptyPixels(proj.width, proj.height);
@@ -1698,7 +1742,7 @@ export class EditorStoreService {
     const sourceBuf = sourceFrame.cels[layerId];
 
     for (const fIdx of uniqueValid) {
-      const f = proj.frames[fIdx];
+      const f = liveFrames[fIdx];
       if (!f.celLinks) f.celLinks = {};
       f.celLinks[layerId] = linkId;
       if (fIdx !== sourceIdx) {
@@ -1711,21 +1755,24 @@ export class EditorStoreService {
   }
 
   unlinkCel(layerId: string, frameIndex: number): void {
-    const proj = this.project();
-    const frame = proj.frames[frameIndex];
+    const frames = this.activeAnimation().frames;
+    const frame = frames[frameIndex];
     const oldLinkId = frame?.celLinks?.[layerId];
     if (!frame || !oldLinkId) return;
 
     this.commitFloatingSelection(true);
     this.pushUndoSnapshot('Desenlazar celda');
 
-    delete frame.celLinks![layerId];
-    if (frame.cels[layerId]) {
-      frame.cels[layerId] = clonePixels(frame.cels[layerId]);
+    const liveFrames = this.activeAnimation().frames;
+    const liveFrame = liveFrames[frameIndex];
+    if (!liveFrame?.celLinks?.[layerId]) return;
+    delete liveFrame.celLinks[layerId];
+    if (liveFrame.cels[layerId]) {
+      liveFrame.cels[layerId] = clonePixels(liveFrame.cels[layerId]);
     }
 
     // Remove dangling singleton linkId if only one frame remains in that link group
-    const remaining = proj.frames.filter((f) => f.celLinks?.[layerId] === oldLinkId);
+    const remaining = liveFrames.filter((f) => f.celLinks?.[layerId] === oldLinkId);
     if (remaining.length === 1 && remaining[0].celLinks) {
       delete remaining[0].celLinks[layerId];
     }
@@ -1734,36 +1781,37 @@ export class EditorStoreService {
   }
 
   syncLinkedCel(layerId: string, sourceFrameIndex: number): void {
-    const proj = this.project();
-    const sourceFrame = proj.frames[sourceFrameIndex];
+    const frames = this.activeAnimation().frames;
+    const sourceFrame = frames[sourceFrameIndex];
     const linkId = sourceFrame?.celLinks?.[layerId];
     if (!linkId) return;
     const srcBuf = sourceFrame.cels[layerId];
     if (!srcBuf) return;
 
-    for (let i = 0; i < proj.frames.length; i++) {
+    for (let i = 0; i < frames.length; i++) {
       if (i === sourceFrameIndex) continue;
-      if (proj.frames[i].celLinks?.[layerId] === linkId) {
-        proj.frames[i].cels[layerId] = clonePixels(srcBuf);
+      if (frames[i].celLinks?.[layerId] === linkId) {
+        frames[i].cels[layerId] = clonePixels(srcBuf);
       }
     }
   }
 
   reverseFrameRange(fromIdx: number, toIdx: number): void {
-    const proj = this.project();
+    const frames = this.activeAnimation().frames;
     const start = Math.max(0, Math.min(fromIdx, toIdx));
-    const end = Math.min(proj.frames.length - 1, Math.max(fromIdx, toIdx));
+    const end = Math.min(frames.length - 1, Math.max(fromIdx, toIdx));
     if (end <= start) return;
 
     this.commitFloatingSelection(true);
     this.pushUndoSnapshot('Invertir fotogramas');
 
+    const liveFrames = this.activeAnimation().frames;
     let left = start;
     let right = end;
     while (left < right) {
-      const tmp = proj.frames[left];
-      proj.frames[left] = proj.frames[right];
-      proj.frames[right] = tmp;
+      const tmp = liveFrames[left];
+      liveFrames[left] = liveFrames[right];
+      liveFrames[right] = tmp;
       left++;
       right--;
     }
@@ -1773,46 +1821,50 @@ export class EditorStoreService {
 
   scaleFrameDurations(fromIdx: number, toIdx: number, factor: number): void {
     if (!Number.isFinite(factor) || factor <= 0) return;
-    const proj = this.project();
+    const frames = this.activeAnimation().frames;
     const start = Math.max(0, Math.min(fromIdx, toIdx));
-    const end = Math.min(proj.frames.length - 1, Math.max(fromIdx, toIdx));
+    const end = Math.min(frames.length - 1, Math.max(fromIdx, toIdx));
     if (start > end) return;
 
     this.pushUndoSnapshot('Escalar duraciones');
+    const liveFrames = this.activeAnimation().frames;
     for (let i = start; i <= end; i++) {
-      const next = Math.round(proj.frames[i].durationMs * factor);
-      proj.frames[i].durationMs = Math.max(20, Math.min(5000, next));
+      const next = Math.round(liveFrames[i].durationMs * factor);
+      liveFrames[i].durationMs = Math.max(20, Math.min(5000, next));
     }
     this.notifyRevision(`Duraciones de ${start + 1}–${end + 1} escaladas (×${factor})`);
   }
 
   clearCelRange(layerId: string, fromIdx: number, toIdx: number): void {
     const proj = this.project();
+    const frames = this.activeAnimation().frames;
     const start = Math.max(0, Math.min(fromIdx, toIdx));
-    const end = Math.min(proj.frames.length - 1, Math.max(fromIdx, toIdx));
+    const end = Math.min(frames.length - 1, Math.max(fromIdx, toIdx));
     if (start > end) return;
 
     this.commitFloatingSelection(true);
     this.pushUndoSnapshot('Limpiar rango de celdas');
+    const liveFrames = this.activeAnimation().frames;
     for (let i = start; i <= end; i++) {
-      proj.frames[i].cels[layerId] = createEmptyPixels(proj.width, proj.height);
+      liveFrames[i].cels[layerId] = createEmptyPixels(proj.width, proj.height);
       this.syncLinkedCel(layerId, i);
     }
     this.notifyRevision(`Celdas ${start + 1}–${end + 1} limpiadas`);
   }
 
   duplicateFrameRange(fromIdx: number, toIdx: number): void {
-    const proj = this.project();
+    const frames = this.activeAnimation().frames;
     const start = Math.max(0, Math.min(fromIdx, toIdx));
-    const end = Math.min(proj.frames.length - 1, Math.max(fromIdx, toIdx));
+    const end = Math.min(frames.length - 1, Math.max(fromIdx, toIdx));
     if (start > end) return;
 
     this.commitFloatingSelection(true);
     this.pushUndoSnapshot('Duplicar rango de fotogramas');
 
+    const liveFrames = this.activeAnimation().frames;
     const copies: Frame[] = [];
     for (let i = start; i <= end; i++) {
-      const src = proj.frames[i];
+      const src = liveFrames[i];
       const cels: Record<string, Uint8ClampedArray> = {};
       for (const [lid, buf] of Object.entries(src.cels)) {
         cels[lid] = clonePixels(buf);
@@ -1830,87 +1882,243 @@ export class EditorStoreService {
     }
 
     const insertIdx = end + 1;
-    const count = copies.length;
-    proj.frames.splice(insertIdx, 0, ...copies);
-
-    for (const tag of proj.tags) {
-      if (tag.fromFrame >= insertIdx) {
-        tag.fromFrame += count;
-        tag.toFrame += count;
-      } else if (tag.toFrame >= end) {
-        tag.toFrame += count;
-      }
-    }
+    liveFrames.splice(insertIdx, 0, ...copies);
 
     this.activeFrameIndex.set(insertIdx);
-    this.notifyRevision(`${count} fotogramas duplicados`);
+    this.notifyRevision(`${copies.length} fotogramas duplicados`);
   }
 
-  // ==================== ANIMATION TAGS ====================
+  // ==================== ANIMATION CLIPS ====================
 
-  addTag(name: string, fromFrame: number, toFrame: number, color: string): void {
+  selectAnimation(animationId: string): void {
+    const anim = this.project().animations.find((a) => a.id === animationId);
+    if (!anim) return;
+    if (this.activeAnimationId() === animationId) return;
+    this.commitFloatingSelection(true);
+    this.selectedInstanceId.set(null);
+    this.selectedMetadataId.set(null);
+    this.activeAnimationId.set(animationId);
+    this.activeFrameIndex.set(0);
+    this.playbackAccumMs = 0;
+    this.pingPongDir = 1;
+    this.notifyRevision(`Animación "${anim.name}"`, { markDirty: false });
+  }
+
+  setPlaybackMode(mode: PlaybackMode): void {
+    const anim = this.activeAnimation();
+    if (!anim || anim.playbackMode === mode) return;
+    this.pushUndoSnapshot('Cambiar modo de reproducción');
+    const liveAnim = this.activeAnimation();
+    liveAnim.playbackMode = mode;
+    this.pingPongDir = 1;
+    this.notifyRevision(`Modo de reproducción de "${liveAnim.name}": ${mode}`);
+  }
+
+  addAnimation(options?: {
+    name?: string;
+    color?: string;
+    playbackMode?: PlaybackMode;
+    duplicateCurrentFrame?: boolean;
+  }): AnimationClip {
+    this.commitFloatingSelection(true);
+    this.pushUndoSnapshot('Nueva animación');
     const proj = this.project();
-    const f = Math.max(0, Math.min(fromFrame, proj.frames.length - 1));
-    const t = Math.max(f, Math.min(toFrame, proj.frames.length - 1));
-    this.pushUndoSnapshot('Añadir etiqueta');
-    proj.tags.push({
-      id: createId('tag'),
-      name: name.trim() || 'Animación',
+    const defaultName = `Animación ${proj.animations.length + 1}`;
+    const name = options?.name?.trim() || defaultName;
+    const color =
+      options?.color?.trim() ||
+      ANIMATION_COLOR_PALETTE[proj.animations.length % ANIMATION_COLOR_PALETTE.length];
+    const playbackMode: PlaybackMode = options?.playbackMode ?? 'forward';
+
+    let firstFrame: Frame;
+    if (options?.duplicateCurrentFrame) {
+      const curr = this.activeFrame();
+      const cels: Record<string, Uint8ClampedArray> = {};
+      for (const layer of proj.layers) {
+        if (layer.type === 'group' || layer.type === 'metadata') continue;
+        cels[layer.id] = curr?.cels[layer.id]
+          ? clonePixels(curr.cels[layer.id])
+          : createEmptyPixels(proj.width, proj.height);
+      }
+      firstFrame = {
+        id: createId('frame'),
+        durationMs: curr?.durationMs ?? 120,
+        cels,
+        instances: (curr?.instances ?? []).map((i) => ({ ...i, id: createId('inst') })),
+        celLinks: {},
+        hitboxes: (curr?.hitboxes ?? []).map((b) => ({ ...b, id: createId('hbox') })),
+        hurtboxes: (curr?.hurtboxes ?? []).map((b) => ({ ...b, id: createId('hbox') })),
+        sockets: (curr?.sockets ?? []).map((s) => ({ ...s, id: createId('sock') })),
+      };
+    } else {
+      const cels: Record<string, Uint8ClampedArray> = {};
+      for (const layer of proj.layers) {
+        if (layer.type === 'group' || layer.type === 'metadata') continue;
+        cels[layer.id] = createEmptyPixels(proj.width, proj.height);
+      }
+      firstFrame = {
+        id: createId('frame'),
+        durationMs: 120,
+        cels,
+        instances: [],
+        celLinks: {},
+        hitboxes: [],
+        hurtboxes: [],
+        sockets: [],
+      };
+    }
+
+    const clip: AnimationClip = {
+      id: createId('anim'),
+      name,
       color,
-      fromFrame: f,
-      toFrame: t,
-    });
-    this.notifyRevision(`Etiqueta "${name}" creada`);
+      playbackMode,
+      frames: [firstFrame],
+    };
+
+    proj.animations.push(clip);
+    this.selectedInstanceId.set(null);
+    this.selectedMetadataId.set(null);
+    this.activeAnimationId.set(clip.id);
+    this.activeFrameIndex.set(0);
+    this.playbackAccumMs = 0;
+    this.pingPongDir = 1;
+    this.notifyRevision(`Animación "${clip.name}" creada`);
+    return clip;
   }
 
-  updateTag(tagId: string, patch: Partial<Omit<AnimationTag, 'id'>>): boolean {
-    const proj = this.project();
-    const tag = proj.tags.find((t) => t.id === tagId);
-    if (!tag) return false;
-    this.pushUndoSnapshot('Editar etiqueta');
-    const liveTag = this.project().tags.find((t) => t.id === tagId);
-    if (!liveTag) return false;
+  updateAnimation(
+    animationId: string,
+    patch: Partial<Pick<AnimationClip, 'name' | 'color' | 'playbackMode'>>
+  ): boolean {
+    const exists = this.project().animations.some((a) => a.id === animationId);
+    if (!exists) return false;
+    this.pushUndoSnapshot('Editar animación');
+    const liveAnim = this.project().animations.find((a) => a.id === animationId);
+    if (!liveAnim) return false;
     if (patch.name !== undefined) {
       const clean = patch.name.trim();
-      if (clean) liveTag.name = clean;
+      if (clean) liveAnim.name = clean;
     }
-    if (patch.color !== undefined) {
-      liveTag.color = patch.color;
+    if (patch.color !== undefined && patch.color.trim()) {
+      liveAnim.color = patch.color.trim();
     }
-    const maxIdx = Math.max(0, this.project().frames.length - 1);
-    const nextFrom =
-      patch.fromFrame !== undefined
-        ? Math.max(0, Math.min(Math.round(patch.fromFrame), maxIdx))
-        : liveTag.fromFrame;
-    const nextTo =
-      patch.toFrame !== undefined
-        ? Math.max(nextFrom, Math.min(Math.round(patch.toFrame), maxIdx))
-        : Math.max(nextFrom, liveTag.toFrame);
-    liveTag.fromFrame = nextFrom;
-    liveTag.toFrame = nextTo;
-    this.notifyRevision(`Etiqueta "${liveTag.name}" actualizada`);
+    if (patch.playbackMode !== undefined) {
+      liveAnim.playbackMode = patch.playbackMode;
+    }
+    this.notifyRevision(`Animación "${liveAnim.name}" actualizada`);
     return true;
   }
 
-  deleteTag(tagId: string): void {
-    this.pushUndoSnapshot('Eliminar etiqueta');
+  duplicateAnimation(animationId: string): AnimationClip | null {
     const proj = this.project();
-    proj.tags = proj.tags.filter((t) => t.id !== tagId);
-    if (this.activeTagId() === tagId) {
-      this.activeTagId.set(null);
-    }
-    this.notifyRevision('Etiqueta eliminada');
+    const srcIdx = proj.animations.findIndex((a) => a.id === animationId);
+    if (srcIdx < 0) return null;
+    this.commitFloatingSelection(true);
+    this.pushUndoSnapshot('Duplicar animación');
+    const liveProj = this.project();
+    const liveIdx = liveProj.animations.findIndex((a) => a.id === animationId);
+    if (liveIdx < 0) return null;
+    const src = liveProj.animations[liveIdx];
+    const copy: AnimationClip = {
+      id: createId('anim'),
+      name: `${src.name} copia`,
+      color: src.color,
+      playbackMode: src.playbackMode,
+      frames: cloneFramesWithFreshIds(src.frames),
+    };
+    liveProj.animations.splice(liveIdx + 1, 0, copy);
+    this.selectedInstanceId.set(null);
+    this.selectedMetadataId.set(null);
+    this.activeAnimationId.set(copy.id);
+    this.activeFrameIndex.set(0);
+    this.playbackAccumMs = 0;
+    this.pingPongDir = 1;
+    this.notifyRevision(`Animación "${src.name}" duplicada`);
+    return copy;
   }
 
-  toggleActiveTag(tagId: string | null): void {
-    const next = this.activeTagId() === tagId ? null : tagId;
-    this.activeTagId.set(next);
-    if (next) {
-      const tag = this.project().tags.find((t) => t.id === next);
-      if (tag) {
-        this.activeFrameIndex.set(tag.fromFrame);
-      }
+  deleteAnimation(animationId: string): boolean {
+    const proj = this.project();
+    if (proj.animations.length <= 1) return false;
+    const idx = proj.animations.findIndex((a) => a.id === animationId);
+    if (idx < 0) return false;
+    this.commitFloatingSelection(true);
+    this.pushUndoSnapshot('Eliminar animación');
+    const liveProj = this.project();
+    const liveIdx = liveProj.animations.findIndex((a) => a.id === animationId);
+    if (liveIdx < 0) return false;
+    const [removed] = liveProj.animations.splice(liveIdx, 1);
+    if (this.activeAnimationId() === animationId) {
+      const nextIdx = Math.max(0, Math.min(liveIdx, liveProj.animations.length - 1));
+      this.activeAnimationId.set(liveProj.animations[nextIdx].id);
+      this.activeFrameIndex.set(0);
+      this.selectedInstanceId.set(null);
+      this.selectedMetadataId.set(null);
+      this.playbackAccumMs = 0;
+      this.pingPongDir = 1;
     }
+    this.notifyRevision(`Animación "${removed.name}" eliminada`);
+    return true;
+  }
+
+  reorderAnimation(fromIdx: number, toIdx: number): void {
+    const proj = this.project();
+    const len = proj.animations.length;
+    if (fromIdx < 0 || toIdx < 0 || fromIdx >= len || toIdx >= len || fromIdx === toIdx) {
+      return;
+    }
+    this.pushUndoSnapshot('Reordenar animaciones');
+    const liveAnims = this.project().animations;
+    const [moved] = liveAnims.splice(fromIdx, 1);
+    liveAnims.splice(toIdx, 0, moved);
+    this.notifyRevision('Orden de animaciones actualizado');
+  }
+
+  transferFramesToAnimation(
+    fromIdx: number,
+    toIdx: number,
+    targetAnimationId: string,
+    move = false
+  ): boolean {
+    const source = this.activeAnimation();
+    const target = this.project().animations.find((a) => a.id === targetAnimationId);
+    if (!target || target.id === source.id) return false;
+
+    const start = Math.max(0, Math.min(fromIdx, toIdx));
+    const end = Math.min(source.frames.length - 1, Math.max(fromIdx, toIdx));
+    if (start > end) return false;
+
+    const count = end - start + 1;
+    if (move && count >= source.frames.length) {
+      this.statusMessage.set('Una animación debe conservar al menos 1 fotograma');
+      return false;
+    }
+
+    this.commitFloatingSelection(true);
+    this.pushUndoSnapshot(move ? 'Mover fotogramas a animación' : 'Copiar fotogramas a animación');
+
+    const liveSource = this.activeAnimation();
+    const liveTarget = this.project().animations.find((a) => a.id === targetAnimationId);
+    if (!liveTarget || liveTarget.id === liveSource.id) return false;
+
+    const slice = liveSource.frames.slice(start, end + 1);
+    const clonedSlice = cloneFramesWithFreshIds(slice);
+    liveTarget.frames.push(...clonedSlice);
+
+    if (move) {
+      liveSource.frames.splice(start, count);
+      this.activeFrameIndex.set(Math.max(0, Math.min(this.activeFrameIndex(), liveSource.frames.length - 1)));
+      this.selectedInstanceId.set(null);
+      this.selectedMetadataId.set(null);
+    }
+
+    this.notifyRevision(
+      move
+        ? `${count} fotograma(s) movidos a "${liveTarget.name}"`
+        : `${count} fotograma(s) copiados a "${liveTarget.name}"`
+    );
+    return true;
   }
 
   // ==================== PLAYBACK ====================
@@ -1937,10 +2145,10 @@ export class EditorStoreService {
       this.lastPlaybackTime = now;
       this.playbackAccumMs += dt;
 
-      const proj = this.project();
-      const tag = this.activeTag();
-      const minF = tag ? tag.fromFrame : 0;
-      const maxF = tag ? Math.min(tag.toFrame, proj.frames.length - 1) : proj.frames.length - 1;
+      const anim = this.activeAnimation();
+      const frames = anim.frames;
+      const minF = 0;
+      const maxF = frames.length - 1;
 
       if (maxF > minF) {
         let curr = this.activeFrameIndex();
@@ -1948,10 +2156,10 @@ export class EditorStoreService {
           curr = minF;
           this.activeFrameIndex.set(curr);
         }
-        const duration = proj.frames[curr]?.durationMs ?? 120;
+        const duration = frames[curr]?.durationMs ?? 120;
         if (this.playbackAccumMs >= duration) {
           this.playbackAccumMs -= duration;
-          const mode = this.playbackMode();
+          const mode = anim.playbackMode;
           if (mode === 'forward') {
             curr = curr >= maxF ? minF : curr + 1;
           } else if (mode === 'reverse') {
@@ -1986,8 +2194,8 @@ export class EditorStoreService {
 
   stepFrame(delta: number): void {
     this.stopPlayback();
-    const proj = this.project();
-    const len = proj.frames.length;
+    const len = this.activeAnimation().frames.length;
+    if (len <= 0) return;
     const next = (this.activeFrameIndex() + delta + len) % len;
     this.selectFrame(next);
   }
@@ -2428,7 +2636,7 @@ export class EditorStoreService {
     this.pushUndoSnapshot('Eliminar componente');
     const proj = this.project();
     proj.components = proj.components.filter((c) => c.id !== compId);
-    for (const f of proj.frames) {
+    for (const f of getAllProjectFrames(proj)) {
       f.instances = f.instances.filter((i) => i.componentId !== compId);
     }
     if (this.editingComponentId() === compId) {
@@ -2649,7 +2857,7 @@ export class EditorStoreService {
 
     if (allFrames) {
       let lastId = '';
-      for (const frame of proj.frames) {
+      for (const frame of this.activeAnimation().frames) {
         const inst: ComponentInstance = {
           id: createId('inst'),
           componentId: comp.id,
@@ -2668,7 +2876,7 @@ export class EditorStoreService {
         }
       }
       this.selectedInstanceId.set(lastId || null);
-      this.notifyRevision(`"${comp.name}" instanciado en todos los fotogramas`);
+      this.notifyRevision(`"${comp.name}" instanciado en todos los fotogramas de "${this.activeAnimation().name}"`);
     } else {
       const frame = this.activeFrame();
       const inst: ComponentInstance = {
@@ -2745,7 +2953,7 @@ export class EditorStoreService {
 
   countComponentInstances(compId: string): number {
     let count = 0;
-    for (const f of this.project().frames) {
+    for (const f of getAllProjectFrames(this.project())) {
       for (const i of f.instances) {
         if (i.componentId === compId) count++;
       }

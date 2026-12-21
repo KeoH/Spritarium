@@ -27,12 +27,12 @@ describe('TimelineComponent', () => {
     localStorage.clear();
   });
 
-  it('handles playback, duration, onion skin controls, tags, range selection, batch actions, drag reorder, and cels', () => {
+  it('handles playback, duration, onion skin controls, animation clips, range selection, batch transfer, drag reorder, thumbnails, and cels', () => {
     const fixture = TestBed.createComponent(TimelineComponent);
     const cmp = fixture.componentInstance;
     fixture.detectChanges();
 
-    // Playback & duration
+    // Playback & duration (per active animation)
     cmp.onPlaybackMode('pingpong');
     expect(store.playbackMode()).toBe('pingpong');
     cmp.onDurationChange(200);
@@ -40,6 +40,12 @@ describe('TimelineComponent', () => {
     cmp.onDurationChange(Number.NaN);
     expect(store.activeFrame().durationMs).toBe(200);
     expect(cmp.currentFps()).toBe(5);
+
+    // Thumbnails toggle (safe in jsdom without 2D canvas context)
+    expect(cmp.showThumbnails()).toBe(true);
+    expect(cmp.frameThumbnail(0)).toBeNull();
+    cmp.toggleThumbnails();
+    expect(cmp.showThumbnails()).toBe(false);
 
     // Onion skin
     cmp.toggleOnion();
@@ -69,7 +75,7 @@ describe('TimelineComponent', () => {
     fixture.detectChanges();
 
     const layer = store.activeLayer();
-    setPixel(store.project().frames[0].cels[layer.id], 8, 8, 0, 0, { r: 255, g: 0, b: 0, a: 255 });
+    setPixel(store.activeFrames()[0].cels[layer.id], 8, 8, 0, 0, { r: 255, g: 0, b: 0, a: 255 });
     expect(cmp.celHasPixels(0, layer.id)).toBe(true);
     expect(cmp.celHasInstances(0, layer.id)).toBe(false);
 
@@ -85,31 +91,62 @@ describe('TimelineComponent', () => {
     // Tooltips in EN and ES
     expect(cmp.frameHeaderTooltip(0)).toContain('Frame 1');
     expect(cmp.celTooltip(layer, 0, linkId)).toContain('Linked cel');
+    expect(cmp.animTabTooltip(store.activeAnimation())).toContain('Double-click');
     i18n.setLanguage('es');
     expect(cmp.frameHeaderTooltip(0)).toContain('Fotograma 1');
     expect(cmp.celTooltip(layer, 0, linkId)).toContain('Celda enlazada');
+    expect(cmp.animTabTooltip(store.activeAnimation())).toContain('Doble clic');
 
     // Batch transforms
     cmp.reverseSelectedRange();
     cmp.scaleSelectedTiming(0.5);
     cmp.duplicateSelectedRange();
-    expect(store.project().frames.length).toBeGreaterThan(3);
+    expect(store.activeFrames().length).toBeGreaterThan(3);
     cmp.clearSelectedRange();
 
-    // Tag creator
-    cmp.toggleTagCreator();
-    expect(cmp.showTagCreator()).toBe(true);
-    cmp.newTagName = 'Run';
-    cmp.newTagFrom = 1;
-    cmp.newTagTo = 2;
-    cmp.createTag();
-    expect(cmp.showTagCreator()).toBe(false);
-    expect(store.project().tags).toHaveLength(1);
-    store.toggleActiveTag(store.project().tags[0].id);
-    expect(cmp.isFrameInActiveTag(0)).toBe(true);
+    // Animation Clip Creator
+    const idleId = store.activeAnimationId();
+    cmp.toggleCreateAnimation();
+    expect(cmp.animEditorMode()).toBe('create');
+    cmp.animFormName = 'Run';
+    cmp.animFormColor = '#5c9dff';
+    cmp.animFormPlaybackMode = 'reverse';
+    cmp.animFormCopyCurrentFrame = true;
+    cmp.submitAnimationForm();
+    expect(cmp.animEditorMode()).toBeNull();
+    expect(store.project().animations).toHaveLength(2);
+    const runAnim = store.activeAnimation();
+    expect(runAnim.name).toBe('Run');
+    expect(runAnim.playbackMode).toBe('reverse');
 
-    // Drag & drop reorder
+    // Animation Clip Editor
+    cmp.openEditAnimation(runAnim);
+    expect(cmp.animEditorMode()).toBe('edit');
+    cmp.animFormName = 'Sprint';
+    cmp.animFormPlaybackMode = 'forward';
+    cmp.submitAnimationForm();
+    expect(store.activeAnimation().name).toBe('Sprint');
+    expect(store.activeAnimation().playbackMode).toBe('forward');
+
+    // Drag & drop animation reorder
     const dt = { effectAllowed: '', dropEffect: '', setData: vi.fn() } as unknown as DataTransfer;
+    cmp.onAnimDragStart({ dataTransfer: dt } as DragEvent, 0);
+    cmp.onAnimDragOver({ preventDefault: vi.fn(), dataTransfer: dt } as unknown as DragEvent, 1);
+    cmp.onAnimDragLeave(1);
+    cmp.onAnimDragOver({ preventDefault: vi.fn(), dataTransfer: dt } as unknown as DragEvent, 1);
+    cmp.onAnimDrop({ preventDefault: vi.fn() } as unknown as DragEvent, 1);
+    cmp.onAnimDragEnd();
+    expect(store.project().animations[0].id).toBe(runAnim.id);
+
+    // Transfer frame from Idle to Sprint
+    cmp.selectAnimation(idleId);
+    expect(cmp.otherAnimations()).toHaveLength(1);
+    expect(cmp.resolvedTransferTargetId()).toBe(runAnim.id);
+    cmp.selectSingleFrame(0);
+    cmp.transferSelectedRange(false);
+    expect(store.project().animations.find((a) => a.id === runAnim.id)!.frames).toHaveLength(2);
+
+    // Drag & drop frame reorder inside active animation
     cmp.onFrameDragStart({ dataTransfer: dt } as DragEvent, 0);
     cmp.onFrameDragOver({ preventDefault: vi.fn(), dataTransfer: dt } as unknown as DragEvent, 2);
     cmp.onFrameDragLeave(2);
@@ -122,6 +159,10 @@ describe('TimelineComponent', () => {
     cmp.selectCel({ shiftKey: true } as MouseEvent, 1, layer.id);
     cmp.clearFrameRange();
     cmp.onCelContextMenu({ preventDefault: vi.fn() } as unknown as MouseEvent, 0, layer.id);
+
+    // Delete animation
+    cmp.onDeleteAnimation(runAnim.id);
+    expect(store.project().animations).toHaveLength(1);
 
     fixture.destroy();
   });

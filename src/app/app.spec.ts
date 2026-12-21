@@ -87,7 +87,7 @@ describe('Spritarium Core Engine', () => {
     const red = hexToRgba('#ff004d');
     setPixel(sword.pixels, sword.width, sword.height, 4, 0, red);
 
-    const frame0 = proj.frames[0];
+    const frame0 = proj.animations[0].frames[0];
     const inst = frame0.instances.find((i) => i.componentId === sword.id)!;
     const composed = compositeFrame(frame0, proj.layers, proj.components, proj.width, proj.height);
     expect(getPixel(composed, proj.width, proj.height, inst.x + 4, inst.y + 0)).toEqual(red);
@@ -95,7 +95,7 @@ describe('Spritarium Core Engine', () => {
 
   it('encodes valid GIF89a animated byte stream', () => {
     const proj = createStarterProject();
-    const frames = proj.frames.slice(0, 2).map((f) => ({
+    const frames = proj.animations[0].frames.slice(0, 2).map((f) => ({
       pixels: compositeFrame(f, proj.layers, proj.components, proj.width, proj.height),
       delayMs: f.durationMs,
     }));
@@ -112,7 +112,8 @@ describe('Spritarium Core Engine', () => {
     const restored = io.deserializeProject(json);
 
     expect(restored.name).toBe(proj.name);
-    expect(restored.frames.length).toBe(proj.frames.length);
+    expect(restored.animations.length).toBe(proj.animations.length);
+    expect(restored.animations[0].frames.length).toBe(proj.animations[0].frames.length);
     expect(restored.components.length).toBe(proj.components.length);
     expect(restored.components[0].pixels.length).toBe(proj.components[0].pixels.length);
   });
@@ -288,7 +289,7 @@ describe('Spritarium App Shell, i18n, Modals & Shortcuts', () => {
     const exportModal = TestBed.runInInjectionContext(() => new ExportModalComponent());
 
     expect(exportModal.options.includeMetadata).toBe(true);
-    expect(exportModal.options.splitByTag).toBe(false);
+    expect(exportModal.options.splitByAnimation).toBe(false);
     expect(exportModal.options.splitByLayer).toBe(false);
 
     exportModal.setFormat('png-sequence');

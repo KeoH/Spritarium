@@ -66,8 +66,15 @@ describe('Project Data Models & Demo Projects', () => {
       width: 16,
       height: 16,
       layers: [v1Layer],
-      frames: [v1Frame],
-      tags: [],
+      animations: [
+        {
+          id: 'anim_1',
+          name: 'Idle',
+          color: '#38d9a9',
+          playbackMode: 'forward',
+          frames: [v1Frame],
+        },
+      ],
       components: [v1Component],
       references: [],
       palette: ['#1a1c2c', '#f4f4f4'],
@@ -78,7 +85,7 @@ describe('Project Data Models & Demo Projects', () => {
       scale: 2,
       padding: 0,
       includeJson: true,
-      tagId: null,
+      animationId: null,
     };
 
     expect(v1Project.colorMode).toBeUndefined();
@@ -88,7 +95,7 @@ describe('Project Data Models & Demo Projects', () => {
     expect(v1Layer.blendMode).toBeUndefined();
     expect(v1Frame.hitboxes).toBeUndefined();
     expect(v1Component.frames).toBeUndefined();
-    expect(v1Export.splitByTag).toBeUndefined();
+    expect(v1Export.splitByAnimation).toBeUndefined();
   });
 
   it('supports all extended v2 tools, composition, metadata, and global library types', () => {
@@ -194,8 +201,8 @@ describe('Project Data Models & Demo Projects', () => {
       scale: 4,
       padding: 1,
       includeJson: true,
-      tagId: null,
-      splitByTag: true,
+      animationId: null,
+      splitByAnimation: true,
       splitByLayer: true,
       includeMetadata: true,
     };
@@ -238,8 +245,11 @@ describe('Project Data Models & Demo Projects', () => {
     expect(layer.blendMode).toBe('normal');
     expect(layer.clippingMask).toBe(false);
 
-    expect(blank.frames).toHaveLength(1);
-    const frame = blank.frames[0];
+    expect(blank.animations).toHaveLength(1);
+    expect(blank.animations[0].name).toBe('Idle');
+    expect(blank.animations[0].playbackMode).toBe('forward');
+    expect(blank.animations[0].frames).toHaveLength(1);
+    const frame = blank.animations[0].frames[0];
     expect(frame.cels[layer.id]).toBeInstanceOf(Uint8ClampedArray);
     expect(frame.cels[layer.id].length).toBe(48 * 32 * 4);
     expect(frame.instances).toEqual([]);
@@ -264,8 +274,13 @@ describe('Project Data Models & Demo Projects', () => {
     expect(starter.pivot).toEqual({ x: 16, y: 31 });
     expect(starter.slices).toEqual([]);
     expect(starter.layers).toHaveLength(3);
-    expect(starter.frames).toHaveLength(8);
-    expect(starter.tags).toHaveLength(2);
+    expect(starter.animations).toHaveLength(2);
+    expect(starter.animations[0].name).toBe('Idle');
+    expect(starter.animations[0].frames).toHaveLength(4);
+    expect(starter.animations[1].name).toBe('Salto');
+    expect(starter.animations[1].frames).toHaveLength(4);
+    const allFrames = starter.animations.flatMap((a) => a.frames);
+    expect(allFrames).toHaveLength(8);
 
     for (const layer of starter.layers) {
       expect(layer.type).toBe('pixel');
@@ -297,7 +312,7 @@ describe('Project Data Models & Demo Projects', () => {
     expect(differs).toBe(true);
 
     // At least one animated instance references the 2-frame component
-    const animatedInstance = starter.frames
+    const animatedInstance = allFrames
       .flatMap((f) => f.instances)
       .find((inst) => inst.componentId === animatedComp!.id);
     expect(animatedInstance).toBeDefined();
@@ -305,7 +320,7 @@ describe('Project Data Models & Demo Projects', () => {
     expect(animatedInstance!.frameOffset).toBe(0);
 
     // Sample game pipeline metadata on frames (hitbox, hurtbox, socket within canvas bounds)
-    for (const frame of starter.frames) {
+    for (const frame of allFrames) {
       expect(frame.hitboxes?.length).toBeGreaterThanOrEqual(1);
       expect(frame.hurtboxes?.length).toBeGreaterThanOrEqual(1);
       expect(frame.sockets?.length).toBeGreaterThanOrEqual(1);
